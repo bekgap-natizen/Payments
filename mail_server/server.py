@@ -47,6 +47,7 @@ DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 API_VERSION = 1
 try:
     import mobile_host
+    import desktop_tools
 except ImportError:
     mobile_host=None
 AUTOSTART_NAME = "VOLMAX Payments Mail Server"
@@ -509,6 +510,10 @@ def make_handler(service):
                     if mobile_host is None or mobile_host.host is None:raise MailError("Мобильный модуль не установлен")
                     try:
                         if self.path=="/local/mobile/start": result=mobile_host.host.start(data.get("origin"))
+                        elif self.path=="/local/mobile/tunnel": result=mobile_host.host.retry_tunnel()
+                        elif self.path=="/local/mobile/shortcut":
+                            desktop_tools.create_shortcut(Path(__file__).resolve().parent.parent)
+                            result={"ok":True}
                         elif self.path=="/local/mobile/invite": result=mobile_host.host.invite(data.get("login"))
                         elif self.path=="/local/mobile/revoke": result=mobile_host.host.revoke(data.get("login"))
                         else:return self._json(404,{"error":"Not found"})
@@ -535,7 +540,7 @@ def admin_html(service):
     title='VOLMAX Server' if mobile_host and mobile_host.host else 'VOLMAX Mail Server'
     return """<!doctype html><html lang="ru"><meta charset="utf-8"><title>"""+title+"""</title>
 <style>body{font:15px Arial;background:#eef3f7;margin:0;padding:24px;color:#1e3449}main{max-width:480px;margin:auto;background:white;border-radius:16px;padding:28px;box-shadow:0 4px 22px #aaa5}label{display:block;margin:16px 0 6px}input,button{box-sizing:border-box;width:100%;padding:12px;font-size:15px;border:1px solid #ccd6e1;border-radius:8px}button{margin-top:15px;background:#066fa9;color:white;cursor:pointer}small{color:#597084}#msg{margin-top:15px;white-space:pre-line}</style>
-<main><h2>"""+title+"""</h2><p>Почта: <b>"""+escape(sender)+"""</b></p>
+<main><h2>"""+title+"""</h2>"""+('<button id="desktop-shortcut">Создать ярлык на рабочем столе</button><small>ВОЛМАКС Платежи: один запуск рабочего места, сервера и ngrok.</small>' if mobile_host and mobile_host.host else '')+"""<p>Почта: <b>"""+escape(sender)+"""</b></p>
 <p>Постоянных привязок Payments: <b>"""+str(len(service.session_tokens))+"""</b></p>
 <p>Код подключения для AppBox: <strong>"""+(code or "не требуется")+"""</strong></p>
 <small>Код нужен один раз для каждого браузера. Действует 15 минут. После перезапуска сохранённая привязка работает автоматически, если браузер разрешает хранение.</small>
@@ -556,6 +561,7 @@ def admin_html(service):
 <button id="save">Проверить Яндекс и сохранить</button><button id="delete" style="background:#526776">Удалить сохранённый аккаунт</button>
 <div id="msg" role="status"></div><p><small>Пароль хранится в Диспетчере учётных данных Windows и не отправляется в AppBox. SMTP: smtp.yandex.ru:465.</small></p>"""+mobile_panel+"""</main>
 <script>const token="""+json.dumps(SETUP_TOKEN)+""";async function call(path,data){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Setup-Token':token},body:JSON.stringify(data)});const j=await r.json();if(!r.ok)throw Error(j.error);return j}
+const shortcut=document.getElementById('desktop-shortcut');if(shortcut)shortcut.onclick=async()=>{try{await call('/local/mobile/shortcut',{});document.getElementById('msg').textContent='Ярлык «ВОЛМАКС Платежи» создан на рабочем столе.'}catch(e){document.getElementById('msg').textContent=e.message}};
 document.getElementById('save').onclick=async()=>{const out=document.getElementById('msg');out.textContent='Проверяем...';try{await call('/local/configure',{email:document.getElementById('email').value,password:document.getElementById('password').value});out.textContent='Подключение проверено. Данные сохранены. Обновите страницу.';document.getElementById('password').value=''}catch(e){out.textContent=e.message}};
 const compatible="""+json.dumps(service.allow_opaque)+""";
 document.getElementById('compat').onclick=async()=>{try{if(!compatible&&!confirm('Разрешить подключение доверенного Payments из AppBox или локального HTML на этом компьютере до отключения?'))return;await call('/local/compatibility',{enabled:!compatible});location.reload()}catch(e){document.getElementById('msg').textContent=e.message}};
@@ -580,6 +586,14 @@ def open_payments():
         raw=json.loads((HOME/"Mobile"/"mobile.json").read_text(encoding="utf8"))
         u=urlsplit(raw["origin"])
         if u.scheme=="https" and u.hostname and not (u.username or u.password or u.path or u.query or u.fragment):
+            if mobile_host is not None and desktop_tools.is_ngrok(raw["origin"]):
+                # A repeated launcher never starts another agent. Wait briefly for the owning process.
+                deadline=time.monotonic()+15
+                while not desktop_tools.matching_tunnel(raw["origin"],desktop_tools.get_tunnels()):
+                    if time.monotonic()>=deadline or (mobile_host.host and mobile_host.host.tunnel.message):
+                        webbrowser.open(f"http://{HOST}:{PORT}/")
+                        return
+                    time.sleep(.4)
             webbrowser.open(raw["origin"]+"/desktop/")
             return
     except (OSError,ValueError,KeyError,TypeError):pass
@@ -611,6 +625,8 @@ def main():
     open_requested_window()
     try: httpd.serve_forever()
     except KeyboardInterrupt: pass
-    finally: httpd.server_close()
+    finally:
+        httpd.server_close()
+        if mobile_host and mobile_host.host:mobile_host.host.tunnel.close()
 
 if __name__=="__main__": main()

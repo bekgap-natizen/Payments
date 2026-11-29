@@ -9,3 +9,6 @@ if __name__=="__main__":
         mark=source.copy();mark.thumbnail((int(size*.76),int(size*.76)),Image.Resampling.LANCZOS)
         tile.alpha_composite(mark,((size-mark.width)//2,(size-mark.height)//2))
         tile.convert("RGB").save(dest/filename)
+
+    # Multi-resolution Windows shortcut icon, generated from the same unmodified mark.
+    Image.open(dest/"icon-512.png").save(dest/"VOLMAX.ico",sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])

@@ -50,12 +50,14 @@ jobs:
           python -m pip install --target "$root/python/Lib/site-packages" -r approval_server/requirements.txt
           if ($LASTEXITCODE -ne 0) { throw "Dependency installation failed" }
           @('python312.zip','.','..\server','Lib\site-packages','import site') | Set-Content "$root/python/python312._pth" -Encoding ascii
-          Copy-Item mail_server/server.py,mail_server/mobile_host.py "$root/server"
+          Copy-Item mail_server/server.py,mail_server/mobile_host.py,mail_server/desktop_tools.py "$root/server"
           Copy-Item approval_server "$root/server/approval_server" -Recurse
           Copy-Item dist "$root/server/dist" -Recurse
           Copy-Item assets "$root/server/assets" -Recurse
           Copy-Item approval_server/README.md "$root/README.txt"
           Copy-Item mail_server/Payments.vbs "$root/Payments.vbs"
+          Copy-Item mail_server/Create-Desktop-Shortcut.vbs "$root/Create-Desktop-Shortcut.vbs"
+          Copy-Item approval_server/static/VOLMAX.ico "$root/VOLMAX.ico"
           Get-ChildItem "$root/server" -Recurse -Directory -Filter __pycache__ | Remove-Item -Force -Recurse
           @'
           @echo off
@@ -65,6 +67,16 @@ jobs:
           '@ | Set-Content "$root/Start-VOLMAX-Server.bat" -Encoding ascii
           & "$root/python/python.exe" -c "import server,mobile_host,flask,waitress,pywebpush,qrcode; from approval_server.app import create_app; print('Portable unified imports OK')"
           if ($LASTEXITCODE -ne 0) { throw "Portable runtime failed" }
+          # Verify the real Windows shortcut via COM without starting the server.
+          $desktop = (New-Object -ComObject WScript.Shell).SpecialFolders.Item("Desktop")
+          New-Item -ItemType Directory -Force -Path $desktop | Out-Null
+          & cscript.exe //Nologo "$root/Create-Desktop-Shortcut.vbs" --silent
+          if ($LASTEXITCODE -ne 0) { throw "Shortcut creation failed" }
+          $name = (-join @(0x412,0x41E,0x41B,0x41C,0x410,0x41A,0x421,32,0x41F,0x43B,0x430,0x442,0x435,0x436,0x438).ForEach({[char]$_})) + ".lnk"
+          $linkPath = Join-Path $desktop $name
+          $link = (New-Object -ComObject WScript.Shell).CreateShortcut($linkPath)
+          if (!(Test-Path $linkPath) -or $link.Arguments -notlike "*Payments.vbs*" -or $link.IconLocation -notlike "*VOLMAX.ico*") { throw "Shortcut target or icon incorrect" }
+          Remove-Item $linkPath
           Compress-Archive -Path "$root/*" -DestinationPath release/VOLMAX-Server-Windows-Pilot.zip -Force
       - uses: actions/upload-artifact@v4
         with:

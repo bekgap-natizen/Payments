@@ -14,6 +14,7 @@ import threading
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
+from desktop_tools import Tunnel, is_ngrok
 
 PORT=8780
 import re
@@ -39,9 +40,10 @@ class MobileHost:
         self.running=False
         self.error=""
         self.lock=threading.RLock()
+        self.tunnel=Tunnel(self.home)
 
     def status(self):
-        return {"origin":self.origin,"running":self.running,"error":self.error,"port":PORT}
+        return {"origin":self.origin,"running":self.running,"error":self.error,"port":PORT,"tunnel":self.tunnel.status(self.origin) if self.origin else "ngrok: не настроен"}
 
     def load(self):
         if self.config.exists():
@@ -58,6 +60,7 @@ class MobileHost:
         with self.lock:
             if self.running:
                 if origin!=self.origin:raise ValueError("Для смены адреса сначала остановите сервер")
+                self.tunnel.ensure(origin)
                 return self.status()
             from cryptography.hazmat.primitives.asymmetric import ec
             from cryptography.hazmat.primitives import serialization
@@ -92,7 +95,13 @@ class MobileHost:
                     except Exception:self.error="Проверьте очередь автоматической отправки."
                     time.sleep(2)
             threading.Thread(target=mail_loop,name="automatic-mail",daemon=True).start()
+            self.tunnel.ensure(origin)
             return self.status()
+
+    def retry_tunnel(self):
+        if not self.running or not is_ngrok(self.origin):raise ValueError("Сначала настройте HTTPS-адрес ngrok")
+        self.tunnel.ensure(self.origin)
+        return self.status()
 
     def invite(self,login):
         login=validate_login(login)
@@ -130,10 +139,11 @@ def panel():
     # This HTML is inserted only into the existing localhost setup page.
     from html import escape
     st=host.status()
-    return """<hr><h2>Мобильное приложение</h2><p>ВОЛМАКС Платежи · """+("запущено" if st["running"] else "не настроено")+"""</p><small>Почтовый сервер не публикуется в интернете. Мобильный модуль слушает отдельный локальный порт 8780. Один раз подключите HTTPS-адрес через свой маршрутизатор или обратный прокси.</small><label>HTTPS-адрес мобильного приложения</label><input id="mobile-origin" placeholder="https://..." value=" """+escape(st["origin"],quote=True)+""""><button id="mobile-start">Подключить мобильный модуль</button><p>"""+escape(st["error"])+"""</p><label>Персональный логин</label><input id="mobile-login" maxlength="60" placeholder="Имя Фамилия или рабочий логин"><small>Один и тот же логин используйте на своих устройствах. Все пользователи имеют одинаковые права. Для отзыва старой привязки введите accountant, director или commercial.</small><button id="mobile-invite">Подключить устройство (QR)</button><button id="mobile-revoke" style="background:#526776">Отозвать подключения пользователя</button><div id="mobile-result" style="overflow-wrap:anywhere"></div><img id="mobile-qr" alt="QR-код подключения" hidden style="width:100%;max-width:280px"><script>
+    return """<hr><h2>Мобильное приложение</h2><p>ВОЛМАКС Платежи · """+("запущено" if st["running"] else "не настроено")+"""</p><small>Почтовый сервер не публикуется в интернете. Мобильный модуль слушает отдельный локальный порт 8780. Один раз подключите HTTPS-адрес через свой маршрутизатор или обратный прокси.</small><label>HTTPS-адрес мобильного приложения</label><input id="mobile-origin" placeholder="https://..." value=" """+escape(st["origin"],quote=True)+""""><button id="mobile-start">Подключить мобильный модуль</button><p><b>"""+escape(st["tunnel"])+"""</b></p><button id="ngrok-retry" style="background:#526776">Проверить / запустить ngrok</button><small>При сохранённом адресе ngrok запускается автоматически. Токен берётся из уже настроенного ngrok. Порт 8765 не публикуется.</small><p>"""+escape(st["error"])+"""</p><label>Персональный логин</label><input id="mobile-login" maxlength="60" placeholder="Имя Фамилия или рабочий логин"><small>Один и тот же логин используйте на своих устройствах. Все пользователи имеют одинаковые права. Для отзыва старой привязки введите accountant, director или commercial.</small><button id="mobile-invite">Подключить устройство (QR)</button><button id="mobile-revoke" style="background:#526776">Отозвать подключения пользователя</button><div id="mobile-result" style="overflow-wrap:anywhere"></div><img id="mobile-qr" alt="QR-код подключения" hidden style="width:100%;max-width:280px"><script>
 window.addEventListener('DOMContentLoaded',()=>{
  const out=document.getElementById('mobile-result'),qr=document.getElementById('mobile-qr'),login=()=>document.getElementById('mobile-login').value.trim();
  document.getElementById('mobile-start').onclick=async()=>{try{await call('/local/mobile/start',{origin:document.getElementById('mobile-origin').value.trim()});location.reload()}catch(e){out.textContent=e.message}};
+ document.getElementById('ngrok-retry').onclick=async()=>{out.textContent='Проверяем ngrok…';try{const data=await call('/local/mobile/tunnel',{});out.textContent=data.tunnel}catch(e){out.textContent=e.message}};
  document.getElementById('mobile-invite').onclick=async()=>{try{const data=await call('/local/mobile/invite',{login:login()});qr.src=data.qr;qr.hidden=false;out.replaceChildren();const p=document.createElement('p');p.textContent=data.login+' · QR и код действуют 15 минут, только один раз.';const a=document.createElement('a');a.href=data.link;a.textContent='Открыть ссылку подключения';const code=document.createElement('p');code.textContent='Код: '+data.code;const copy=document.createElement('button');copy.textContent='Скопировать код';copy.onclick=()=>navigator.clipboard.writeText(data.code).catch(()=>{});out.append(p,a,code,copy)}catch(e){out.textContent=e.message}};
  document.getElementById('mobile-revoke').onclick=async()=>{if(!confirm('Отозвать все подключения выбранного сотрудника?'))return;try{await call('/local/mobile/revoke',{login:login()});qr.hidden=true;out.textContent='Подключения отозваны.'}catch(e){out.textContent=e.message}};
 });
