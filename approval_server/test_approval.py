@@ -130,6 +130,66 @@ class ApprovalTest(unittest.TestCase):
         self.assertEqual(fake.payloads[0][0]["totalCents"],150000)
         self.assertEqual(self.post("bookkeeper",path,{"version":2}).status_code,409)
         self.assertEqual(len(fake.payloads),1)
+    def test_automatic_mail_once_and_no_mail_on_return(self):
+        class FakeMail:
+            def __init__(self):self.calls=[]
+            def send(self,payload,force=False):
+                self.calls.append((payload,force))
+                import base64
+                sys.path.insert(0,str(Path(__file__).resolve().parent.parent/"mail_server"))
+                import server
+                server.check_xlsx(base64.b64decode(payload["xlsxBase64"]),payload["totalCents"])
+                return {"ok":True,"status":"accepted"}
+        fake=FakeMail();self.app.config.update(AUTO_MAIL=True,MAIL_SERVICE=fake)
+        work=self.app.extensions["process_auto_mail"]
+        id_=self.submit()
+        self.assertFalse(work())
+        self.post("director",f"/api/registers/{id_}/decision",{"action":"return","version":1,"note":"Revise"})
+        self.assertFalse(work())
+        id_=self.submit(200000)
+        self.assertEqual(self.post("observer",f"/api/registers/{id_}/decision",{"action":"approve","version":1}).status_code,200)
+        self.assertEqual(self.post("director",f"/api/registers/{id_}/decision",{"action":"approve","version":1}).status_code,409)
+        self.assertEqual(self.get("bookkeeper",f"/api/registers/{id_}").json["mailJob"],"queued")
+        self.assertEqual(self.post("bookkeeper",f"/api/registers/{id_}/send-mail",{"version":2}).status_code,409)
+        self.assertTrue(work());self.assertFalse(work())
+        self.assertEqual(len(fake.calls),1)
+        self.assertEqual(fake.calls[0][0]["totalCents"],200000)
+        self.assertFalse(fake.calls[0][1])
+        self.assertEqual(self.get("bookkeeper",f"/api/registers/{id_}").json["status"],"sent")
+    def test_uncertain_mail_never_retried_without_explicit_resolution(self):
+        class FakeMail:
+            def __init__(self):self.calls=[]
+            def send(self,payload,force=False):
+                self.calls.append(force)
+                if not force:raise RuntimeError("SMTP response lost")
+                return {"ok":True,"status":"accepted"}
+        fake=FakeMail();self.app.config.update(AUTO_MAIL=True,MAIL_SERVICE=fake)
+        id_=self.submit();self.post("director",f"/api/registers/{id_}/decision",{"action":"approve","version":1})
+        work=self.app.extensions["process_auto_mail"]
+        self.assertTrue(work());self.assertFalse(work())
+        r=self.get("bookkeeper",f"/api/registers/{id_}").json
+        self.assertEqual(r["status"],"uncertain")
+        self.assertEqual(self.post("bookkeeper",f"/api/registers/{id_}/send",{"action":"resolve_retry","version":r["version"]}).status_code,200)
+        self.assertTrue(work());self.assertFalse(work())
+        self.assertEqual(fake.calls,[False,True])
+    def test_restart_recovers_only_queued_jobs_and_flags_interrupted_attempt(self):
+        class FakeMail:
+            def __init__(self):self.calls=0
+            def send(self,payload,force=False):self.calls+=1;return {"ok":True,"status":"accepted"}
+        fake=FakeMail();self.app.config.update(AUTO_MAIL=True,MAIL_SERVICE=fake)
+        first=self.submit();self.post("director",f"/api/registers/{first}/decision",{"action":"approve","version":1})
+        p=self.payload();p["date"]="2026-01-16"
+        second=self.post("bookkeeper","/api/registers",p).json["id"]
+        self.post("director",f"/api/registers/{second}/decision",{"action":"approve","version":1})
+        with sqlite3.connect(self.path) as con:
+            con.execute("UPDATE mail_jobs SET state='sending' WHERE register_id=?",(first,))
+            con.execute("UPDATE registers SET status='sending',version=3 WHERE id=?",(first,))
+        self.app.extensions["recover_auto_mail"]()
+        self.assertEqual(self.get("bookkeeper",f"/api/registers/{first}").json["status"],"uncertain")
+        self.assertTrue(self.app.extensions["process_auto_mail"]())
+        self.assertFalse(self.app.extensions["process_auto_mail"]())
+        self.assertEqual(fake.calls,1)
+        self.assertEqual(self.get("bookkeeper",f"/api/registers/{second}").json["status"],"sent")
     def test_wrong_total_duplicate(self):
         p=self.payload();p["totalCents"]+=1
         self.assertEqual(self.post("bookkeeper","/api/registers",p).status_code,400)

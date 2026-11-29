@@ -12,7 +12,13 @@ def run():
         with socket.socket() as sock:
             sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
         origin=f"http://127.0.0.1:{port}"
-        app=create_app({"TESTING":True,"DB":db,"PUBLIC_ORIGIN":origin,"COOKIE_SECURE":False})
+        class FakeMail:
+            def __init__(self):self.calls=[]
+            def send(self,payload,force=False):
+                self.calls.append(payload)
+                return {"ok":True,"status":"accepted"}
+        mail=FakeMail()
+        app=create_app({"TESTING":True,"DB":db,"PUBLIC_ORIGIN":origin,"COOKIE_SECURE":False,"AUTO_MAIL":True,"MAIL_SERVICE":mail})
         with sqlite3.connect(db) as con:
             for role in ("accountant","director","commercial"):
                 con.execute("INSERT INTO users VALUES(?,?,?)",(role,role,generate_password_hash("example-test-password")))
@@ -56,6 +62,11 @@ def run():
                 expect(commercial.locator(".total-head .badge").first).to_have_text("На согласовании")
                 commercial.get_by_role("button",name="Утвердить реестр").click()
                 expect(commercial.locator(".total-head .badge").last).to_have_text("Утверждено")
+                assert app.extensions["process_auto_mail"]()
+                assert not app.extensions["process_auto_mail"]()
+                assert len(mail.calls)==1 and mail.calls[0]["totalCents"]==250000000
+                expect(pc.get_by_text("Письмо отправлено (SMTP принял)",exact=True).first).to_be_visible(timeout=12000)
+                expect(pc.get_by_role("button",name="Отправить по почте")).to_have_count(0)
                 commercial.get_by_role("button",name="Обзор").click()
                 expect(commercial.locator(".kpis .badge")).to_have_text("Утверждено")
                 director.get_by_role("button",name="Согласование").click()
@@ -65,5 +76,5 @@ def run():
                 expect(director.locator(".record")).to_have_count(1)
                 browser.close()
         finally:server.shutdown();server.server_close()
-    print("PASS mobile browser: desktop 0.6.13 submission, overview, both directors, approval badges, history")
+    print("PASS mobile browser: desktop 0.6.13 submission, overview, both directors, approval badges, history, automatic email and PC refresh")
 if __name__=="__main__":run()
