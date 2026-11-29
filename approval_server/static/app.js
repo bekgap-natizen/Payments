@@ -17,7 +17,7 @@ function loginView(){
  $('logout').hidden=true;$('main').innerHTML='<h1>Согласование платежей</h1><div class="card"><h2>Войти</h2><form id="login"><label for="login-name">Логин</label><input id="login-name" autocomplete="username" required><label for="login-password">Пароль</label><input id="login-password" type="password" autocomplete="current-password" required><p><button class="primary" type="submit">Войти</button></p></form></div><div class="card"><h2>Подключить устройство</h2><form id="pair"><label for="pair-code">Одноразовый код из VOLMAX Server</label><input id="pair-code" value="'+e(invite)+'" autocomplete="off" required><p><button class="primary" type="submit">Подключить</button></p></form><small>На iPhone сначала добавьте приложение на экран «Домой». Если установленное приложение не сохранило вход, создайте новый код подключения.</small></div><p class="muted">Доступ только сотрудникам. Реестры не сохраняются в кэше телефона.</p>';
 }
 async function init(){
- try{me=await api('/api/me');$('logout').hidden=false;const id=Number(new URLSearchParams(location.search).get('register'));if(Number.isSafeInteger(id)&&id>0){mode='today';await show(id);}else await list();}
+ try{me=await api('/api/me');$('logout').hidden=false;if(me.role==='accountant'&&new URLSearchParams(location.search).get('desktop')==='1'){location.replace('/desktop/');return;}const id=Number(new URLSearchParams(location.search).get('register'));if(Number.isSafeInteger(id)&&id>0){mode='today';await show(id);}else await list();}
  catch(err){if(!me)loginView();else notice(err.message);}
  if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 }
@@ -64,10 +64,11 @@ async function show(id){
  }
  html+=total('ВСЕГО К ОПЛАТЕ');
  if(['director','commercial'].includes(me.role)&&r.status==='pending')html+='<div id="decision-actions" class="decision-actions"><button class="approve wide" data-action="approve">✓ Утвердить реестр</button><button class="wide" data-action="return-form">На доработку</button></div><div id="return-form" class="card" hidden><label for="decision-note">Причина возврата</label><textarea id="decision-note" maxlength="2000" rows="3" placeholder="Комментарий бухгалтеру"></textarea><div class="actions"><button data-action="cancel-return">Отмена</button><button class="warn" data-action="return">Вернуть бухгалтеру</button></div></div>';
+ if(me.autoMail&&approvedStatuses.includes(r.status))html+='<div class="card"><b>'+e(r.status==='sent'?'Письмо отправлено (SMTP принял)':r.status==='uncertain'?'Отправка не подтверждена — проверить Яндекс':r.status==='sending'?'Отправляется по почте':r.mailJob==='queued'?'Утверждено · ожидает автоматической отправки':'Утверждено')+'</b></div>';
  if(me.role==='accountant'&&approvedStatuses.includes(r.status)){
   html+='<div class="card actions"><a class="btn" href="/api/registers/'+r.id+'/excel">Скачать Excel</a>';
-  if(r.status==='approved')html+='<button class="primary" data-action="send">Отправить по почте</button>';
-  if(['sending','uncertain'].includes(r.status))html+='<p>Проверьте папку «Отправленные» Яндекса. Не повторяйте отправку вслепую.</p><button data-action="resolve_sent">Письмо найдено</button><button class="warn" data-action="resolve_retry">Разрешить повтор после проверки</button>';
+  if(r.status==='approved'&&!me.autoMail)html+='<button class="primary" data-action="send">Отправить по почте</button>';
+  if(r.status==='uncertain'||(!me.autoMail&&r.status==='sending'))html+='<p>Проверьте папку «Отправленные» Яндекса. Не повторяйте отправку вслепую.</p><button data-action="resolve_sent">Письмо найдено</button><button class="warn" data-action="resolve_retry">Разрешить повтор после проверки</button>';
   html+='</div>';
  }
  html+='<div class="card"><h2>История действий</h2>'+r.events.map(x=>'<div class="line"><span>'+e(labels[x.event]||x.event)+'<small>'+e(x.actor)+' · '+e(new Date(x.created).toLocaleString('ru-RU'))+'</small>'+(x.note?'<p>'+e(x.note)+'</p>':'')+'</span></div>').join('')+'</div>';
@@ -153,4 +154,12 @@ document.addEventListener('click',async ev=>{
  else if(action==='resolve_sent'||action==='resolve_retry'){if(window.confirm('Вы проверили папку «Отправленные» и подтверждаете действие?')){await api('/api/registers/'+current.id+'/send',{action,version:current.version});await show(current.id);}}
  }catch(err){notice(err.message)}finally{busy=false;b.disabled=false}
 });
+// Refresh the open registry on the operator's PC without overwriting an active return comment.
+setInterval(async()=>{
+ if(!me||!current||busy||document.getElementById('return-form')&&!document.getElementById('return-form').hidden)return;
+ const id=current.id,version=current.version;
+ try{const r=await api('/api/registers/'+id);if(!busy&&current?.id===id&&current.version===version&&r.version!==version){
+  await show(id);notice(r.status==='sent'?'Письмо отправлено (SMTP принял)':r.status==='returned'?'Возвращено на доработку':r.status==='uncertain'?'Проверьте отправку в Яндексе':'Реестр утверждён');
+ }}catch(_){}
+},3000);
 init();

@@ -574,20 +574,41 @@ class LocalMailHTTPServer(ThreadingHTTPServer):
             self.socket.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
         super().server_bind()
 
+def open_payments():
+    # Open the actual HTTPS workspace when configured, otherwise first-time setup.
+    try:
+        raw=json.loads((HOME/"Mobile"/"mobile.json").read_text(encoding="utf8"))
+        u=urlsplit(raw["origin"])
+        if u.scheme=="https" and u.hostname and not (u.username or u.password or u.path or u.query or u.fragment):
+            webbrowser.open(raw["origin"]+"/desktop/")
+            return
+    except (OSError,ValueError,KeyError,TypeError):pass
+    webbrowser.open(f"http://{HOST}:{PORT}/")
+
+def open_requested_window():
+    if "--payments" in sys.argv:open_payments()
+    elif "--background" not in sys.argv:webbrowser.open(f"http://{HOST}:{PORT}/")
+
 def main():
+    # pythonw has no console; retain diagnostic output locally.
+    if sys.stdout is None or sys.stderr is None:
+        HOME.mkdir(parents=True,exist_ok=True)
+        log=open(HOME/"server.log","a",encoding="utf8",buffering=1)
+        if sys.stdout is None:sys.stdout=log
+        if sys.stderr is None:sys.stderr=log
     service=Service()
     try: httpd=LocalMailHTTPServer((HOST,PORT),make_handler(service))
     except OSError as exc:
         if exc.errno in (98,48,10048) or getattr(exc,"winerror",None)==10048:
             # Repeated protocol activation must not launch a second listener.
-            if "--background" not in sys.argv: webbrowser.open(f"http://{HOST}:{PORT}/")
+            open_requested_window()
             return
         raise
     if mobile_host is not None:
         try:mobile_host.attach(HOME,service)
         except Exception:print("Мобильный модуль недоступен. Почта продолжает работать.",flush=True)
     print(f"VOLMAX Mail Server: http://{HOST}:{PORT}/",flush=True)
-    if "--background" not in sys.argv: webbrowser.open(f"http://{HOST}:{PORT}/")
+    open_requested_window()
     try: httpd.serve_forever()
     except KeyboardInterrupt: pass
     finally: httpd.server_close()

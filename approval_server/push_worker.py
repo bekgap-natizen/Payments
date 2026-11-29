@@ -37,7 +37,7 @@ def run():
         try:
             sub=json.loads(row["data"])
             if not valid_endpoint(sub["endpoint"]):raise ValueError("Bad push endpoint")
-            titles={"submitted":"Новый реестр на согласование","approved":"Платежи утверждены","returned":"Реестр возвращён на доработку","sent":"Реестр отправлен по почте"}
+            titles={"submitted":"Новый реестр на согласование","approved":"Платежи утверждены","returned":"Реестр возвращён на доработку","sent":"Реестр отправлен по почте","uncertain":"Проверьте отправку письма"}
             body=titles.get(row["event"],"Платежи")+". Откройте приложение."
             if sub.pop("showSummary",False):
                 p=json.loads(row["payload"]);group={}

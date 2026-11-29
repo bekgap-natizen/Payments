@@ -55,6 +55,7 @@ jobs:
           Copy-Item dist "$root/server/dist" -Recurse
           Copy-Item assets "$root/server/assets" -Recurse
           Copy-Item approval_server/README.md "$root/README.txt"
+          Copy-Item mail_server/Payments.vbs "$root/Payments.vbs"
           Get-ChildItem "$root/server" -Recurse -Directory -Filter __pycache__ | Remove-Item -Force -Recurse
           @'
           @echo off
@@ -84,4 +85,4 @@ jobs:
         run: |
           TAG="v0.7.0-unified-pilot.$GITHUB_RUN_NUMBER"
           sha256sum release/VOLMAX-Server-Windows-Pilot.zip > release/SHA256SUMS.txt
-          gh release create "$TAG" release/VOLMAX-Server-Windows-Pilot.zip release/SHA256SUMS.txt --target "$GITHUB_SHA" --title "ВОЛМАКС Платежи 0.7.0 — единый Windows-сервер (пилот)" --notes "Для теста с вымышленными данными. Требуется постоянный HTTPS-адрес с маршрутизацией на loopback:8780. Настройки почты и AppBox 0.6.13 сохраняются, рабочее место мобильного пилота отдельное. Реальные push и SMTP не подтверждены." --prerelease
+          gh release create "$TAG" release/VOLMAX-Server-Windows-Pilot.zip release/SHA256SUMS.txt --target "$GITHUB_SHA" --title "ВОЛМАКС Платежи 0.7.0 — единый Windows-сервер (пилот)" --notes "Один запуск Payments.vbs, фоновый сервер, автоматическая почта после утверждения. Для теста с вымышленными данными. Требуется постоянный HTTPS-адрес с маршрутизацией на loopback:8780. Настройки почты и AppBox 0.6.13 сохраняются, рабочее место мобильного пилота отдельное. Реальные push и SMTP не подтверждены." --prerelease

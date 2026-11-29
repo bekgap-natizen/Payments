@@ -11,6 +11,7 @@ import os
 import secrets
 import sqlite3
 import threading
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -63,8 +64,9 @@ class MobileHost:
                 keyfile.write_bytes(key.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()))
             public=base64.urlsafe_b64encode(key.public_key().public_bytes(serialization.Encoding.X962,serialization.PublicFormat.UncompressedPoint)).decode().rstrip("=")
             os.environ.update(PAYMENTS_DB=str(self.db),PAYMENTS_ORIGIN=origin,PAYMENTS_VAPID_PUBLIC=public,PAYMENTS_VAPID_PRIVATE=str(keyfile),PAYMENTS_VAPID_SUBJECT=origin)
-            app=create_app({"DB":str(self.db),"PUBLIC_ORIGIN":origin,"DIST":str(self.root/"dist"),"MAIL_SERVICE":self.mail})
+            app=create_app({"DB":str(self.db),"PUBLIC_ORIGIN":origin,"DIST":str(self.root/"dist"),"MAIL_SERVICE":self.mail,"AUTO_MAIL":True})
             server=create_server(app,host="127.0.0.1",port=PORT,threads=4)
+            app.extensions["recover_auto_mail"]()
             self.config.write_text(json.dumps({"origin":origin},ensure_ascii=False),encoding="utf8")
             self.origin=origin;self.running=True;self.error=""
             def serve():
@@ -76,6 +78,12 @@ class MobileHost:
                 except Exception as exc:self.error="Push-служба не работает: "+str(exc)[:200]
             threading.Thread(target=serve,name="mobile-http",daemon=True).start()
             threading.Thread(target=push,name="mobile-push",daemon=True).start()
+            def mail_loop():
+                while True:
+                    try:app.extensions["process_auto_mail"]()
+                    except Exception:self.error="Проверьте очередь автоматической отправки."
+                    time.sleep(2)
+            threading.Thread(target=mail_loop,name="automatic-mail",daemon=True).start()
             return self.status()
 
     def invite(self,role):
