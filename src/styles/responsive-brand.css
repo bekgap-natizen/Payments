@@ -133,7 +133,7 @@ tbody tr:hover td{background:#f2faff}
 .alert{background:#eef9ff;border-color:#d2eefd;color:#37647e}
 .alert.amber{background:#fff7e9;border-color:#f8ebcf;color:#906c36}
 .alert.red{background:#fff0f2;border-color:#ffd8de;color:#ab3850}
-.toast{background:#153650;color:#fff;border:1px solid #315872;border-radius:10px;box-shadow:0 14px 35px rgba(18,47,76,.18);transition:opacity .24s,transform .24s}
+.toast{white-space:pre-line;overflow-wrap:anywhere;background:#153650;color:#fff;border:1px solid #315872;border-radius:10px;box-shadow:0 14px 35px rgba(18,47,76,.18);transition:opacity .24s,transform .24s}
 .toast.is-error{background:#9b2438;border-color:#d6455a}
 .detail{transition:border-color .16s,box-shadow .16s,background .16s}
 .detail:hover{border-color:#a4d7ef}

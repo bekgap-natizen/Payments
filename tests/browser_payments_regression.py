@@ -62,7 +62,17 @@ try:
         vendor.locator("summary").click()
         amount=vendor.locator("[data-doc-amount]")
         expect(amount).to_have_value("400 000,00")
-        amount.fill("250000");amount.press("Tab")
+        expect(page.locator("#toast")).to_contain_text("Future Vendor")
+        expect(page.locator("#toast")).to_contain_text("К оплате поставщику:")
+        previous_toast=page.locator("#toast").inner_text()
+        amount.fill("250000")
+        assert page.locator("#toast").inner_text()==previous_toast
+        amount.press("Tab")
+        expect(page.locator("#toast.show")).to_contain_text("Уменьшено на")
+        expect(page.locator("#toast")).to_contain_text("К оплате поставщику:")
+        assert "250000" in "".join(page.locator("#toast").inner_text().split())
+        assert "150000" in "".join(page.locator("#toast").inner_text().split())
+        expect(page.locator("#toast")).to_contain_text("Свободно:")
         expect(future_check).to_be_checked()
         assert future_check.evaluate("(el)=>el.indeterminate") is False
         expect(amount).to_have_value("250 000,00")
@@ -76,6 +86,7 @@ try:
         future_check.click()
         page.locator("[data-dialog-ok]").click()
         expect(future_check).not_to_be_checked()
+        expect(page.locator('#toast')).to_contain_text('Платёж снят')
         page.locator("#only-due").check()
         expect(vendor).to_have_count(0)
         page.locator("#only-due").uncheck()
@@ -99,6 +110,6 @@ try:
         expect(future_check).to_be_disabled()
         assert not errors,errors
         browser.close()
-    print("PASS browser: actual checkmarks, manual selection, budget, cancellation, filter and Excel total")
+    print("PASS browser: actual checkmarks, manual selection, budget, cancellation, supplier change toast, filter and Excel total")
 finally:
     server.shutdown();server.server_close()

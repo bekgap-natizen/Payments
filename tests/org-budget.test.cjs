@@ -157,3 +157,23 @@ test('clear confirmation cannot overwrite a concurrently changed plan',async()=>
  assert.equal(chosen('Old'),12345);
  assert.match(ctx.message,/Данные изменились/);
 });
+
+test('supplier change toast reports actual delta, total, and organization overrun; invalid edit is not a success',async()=>{
+ const {ctx,chosen}=setup();await ctx.runOrgBudget('A');enableActions(ctx);
+ const key=k('Old'),d=ctx.currentRow(key).allocatedDocuments[0];
+ ctx.updateDocument(key,d.id,'value','500');
+ assert.equal(chosen('Old'),50000);
+ assert.match(ctx.message,/Old · A/);
+ assert.match(ctx.message,/Увеличено на 30000/);
+ assert.match(ctx.message,/К оплате поставщику: 50000/);
+ assert.match(ctx.message,/Сверх плана: 30000/);
+ ctx.updateDocument(key,d.id,'value','100');
+ assert.match(ctx.message,/Уменьшено на 40000/);
+ assert.match(ctx.message,/Свободно: 10000/);
+ const previous=ctx.message;
+ ctx.updateDocument(key,d.id,'value','100');assert.equal(ctx.message,previous);
+ ctx.updateDocument(key,d.id,'value','999999');
+ assert.match(ctx.message,/Ошибка:/);assert.equal(chosen('Old'),10000);
+ await ctx.action(key,'toggle-supplier');
+ assert.match(ctx.message,/Платёж снят/);assert.equal(chosen('Old'),0);
+});

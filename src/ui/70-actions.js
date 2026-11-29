@@ -6,17 +6,32 @@ function getPlan(r){const prev=state.plans[planId(r.key)]||{};
  if(r.planNeedsReview)return {items:{},status:'draft'};
  return {items:{...(prev.items||{})},status:'draft'};
 }
-function savePlan(r,plan){plan.manual=true;plan.sourceFingerprint=state.snapshot.fingerprint;plan.delayDays=r.delay;plan.changedAt=new Date().toISOString();state.plans[planId(r.key)]=plan;saveLocal('plans',state.plans);draw();}
+function savePlan(r,plan){plan.manual=true;plan.sourceFingerprint=state.snapshot.fingerprint;plan.delayDays=r.delay;plan.changedAt=new Date().toISOString();state.plans[planId(r.key)]=plan;const persisted=saveLocal('plans',state.plans);draw();return persisted!==false;}
 function checkTotal(r,items){const docs=new Map(r.allocatedDocuments.map(d=>[d.id,d]));let sum=0;
  for(const [id,value] of Object.entries(items)){const d=docs.get(id);if(!d)throw Error('Документ больше не найден — обновите выбор');if(!Number.isSafeInteger(value)||value<=0||value>d.remainingCents)throw Error('Сумма по документу должна быть больше нуля и не превышать его остаток');sum+=value;}
  if(sum>r.leftCents)throw Error('Выбрано больше конечной задолженности поставщика по 1С');return sum;}
+// Same toast as the automatic distribution; read the committed model, not the input.
+function supplierPaymentNotice(before){
+ const model=C.analyze(state.snapshot,state.date,state.settings,state.plans);
+ const row=model.active.find(r=>r.key===before.key);if(!row)return;
+ const old=selectedSum(before),chosen=selectedSum(row),delta=chosen-old;
+ if(!delta)return;
+ const rr=model.active.filter(r=>r.org===row.org);
+ const budget=budgetStore()[orgBudgetKey(row.org)];
+ const selected=budgetSelected(rr);
+ const remaining=Number.isSafeInteger(budget)&&budget>=0?budget-selected:null;
+ const blocked=chosen>0&&paymentBlocked(row);
+ const change=chosen===0?'Платёж снят':delta>0?'Увеличено на '+rub(delta):'Уменьшено на '+rub(-delta);
+ const balance=remaining===null?'':remaining<0?' · Сверх плана: '+rub(-remaining):' · Свободно: '+rub(remaining);
+ toast(row.supplier+' · '+row.org+'\n'+change+'\nК оплате поставщику: '+rub(chosen)+'\n'+(blocked?'Требуется сверка — не включено в реестр.\n':'')+'Выбрано по организации: '+rub(selected)+balance,6500);
+}
 function updateDocument(k,id,mode,value){const r=currentRow(k);if(!r)return toast('Нет поставщика в текущем срезе');
  try{const p=getPlan(r),d=r.allocatedDocuments.find(d=>d.id===id);
  if(!d||d.allocatedCents<=0)throw Error('Нельзя выбрать документ без долга');
  if(mode==='check'){if(value){const val=C.cents([...document.querySelectorAll('[data-doc-amount]')].find(x=>x.dataset.docAmount===id&&x.dataset.key===k)?.value);
  if(val===null||val<=0||val>d.remainingCents)throw Error('Укажите сумму от 0,01 до остатка документа');p.items[id]=val;}else delete p.items[id];}
  else {const val=C.cents(value);if(val===null||val<0||val>d.remainingCents)throw Error('Неверная сумма: допустимо от нуля до '+rub(d.remainingCents));if(val===0)delete p.items[id];else p.items[id]=val;}
- checkTotal(r,p.items);state.openVendors.add(k);savePlan(r,p);
+ checkTotal(r,p.items);state.openVendors.add(k);if(savePlan(r,p))supplierPaymentNotice(r);
  }catch(e){toast('Ошибка: '+e.message,6500);draw();}}
 // Explicit supplier choice uses only the unapplied budget of its own organization.
 function fillSupplierFromBudget(r,p){
@@ -49,18 +64,18 @@ async function action(k,act){const r=currentRow(k);if(!r)return toast('Нет п
   if(selectedSum(r)>0){
    if(!await appConfirm('Снять выбор по '+r.supplier+'? Все назначенные суммы по этому поставщику, включая ручные, будут отменены. Другие поставщики не изменятся.')){draw();return;}
    verify();
-   p.items={};savePlan(r,p);return;
+   p.items={};if(savePlan(r,p))supplierPaymentNotice(r);return;
   }
   const added=fillSupplierFromBudget(r,p);
   if(!added){draw();toast('Нет свободной суммы плана или доступных документов. Отдельные суммы можно назначить вручную.');return;}
-  savePlan(r,p);toast('Распределено по поставщику: '+rub(added));return;
+  if(savePlan(r,p))supplierPaymentNotice(r);return;
  }
  if(act==='select-due'||act==='clear'||act==='clear-due'){
  const p=getPlan(r);
  if(act==='clear'){if(selectedSum(r)>0&&!await appConfirm('Снять все выбранные суммы по '+r.supplier+', включая ручные?')){draw();return;}verify();p.items={};}
  else if(act==='clear-due'){for(const d of r.allocatedDocuments){if(d.dueNow)delete p.items[d.id];}}
  else for(const d of r.allocatedDocuments){if(d.allocatedCents>0&&d.dueNow&&d.remainingCents>0&&!Object.hasOwn(p.items,d.id))p.items[d.id]=d.remainingCents;}
- checkTotal(r,p.items);state.openVendors.add(k);savePlan(r,p);return;
+ checkTotal(r,p.items);state.openVendors.add(k);if(savePlan(r,p))supplierPaymentNotice(r);return;
  }
  if(act==='reopen'){
  if(prev.status!=='approved'||r.planNeedsReview)throw Error('Нельзя изменить этот план, сначала перепроверьте срез');

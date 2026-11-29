@@ -26,7 +26,7 @@ function formatMoneyField(el){
  try{el.setSelectionRange(i,i);}catch(_){}
 }
 function readLocal(k,def){try{return JSON.parse(localStorage.getItem(STORE+'-'+k))??def;}catch(_){return def;}}
-function saveLocal(k,v){try{localStorage.setItem(STORE+'-'+k,JSON.stringify(v));}catch(_){toast('В этом браузере запрещено локальное сохранение. Не закрывайте вкладку до экспорта.');}}
+function saveLocal(k,v){try{localStorage.setItem(STORE+'-'+k,JSON.stringify(v));return true;}catch(_){toast('В этом браузере запрещено локальное сохранение. Не закрывайте вкладку до экспорта.');return false;}}
 function toast(msg,ms=4400){const el=$('toast');if(!el){alert(msg);return;}el.textContent=msg;el.classList.toggle('is-error',/^(Ошибка|Не удалось|Укажите|Выберите|Нельзя|Нет|Превыш)/.test(msg));el.classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>el.classList.remove('show'),ms);}
 function openDb(){return new Promise((resolve,reject)=>{if(!('indexedDB'in window))return resolve(null);const req=indexedDB.open(STORE,1);req.onupgradeneeded=()=>{const d=req.result;if(!d.objectStoreNames.contains('snapshots'))d.createObjectStore('snapshots',{keyPath:'date'});};req.onerror=()=>reject(req.error);req.onsuccess=()=>resolve(req.result);});}
 function dbAll(){if(!db)return Promise.resolve([...memSnapshots.values()]);return new Promise((resolve,reject)=>{const tx=db.transaction('snapshots','readonly'),r=tx.objectStore('snapshots').getAll();r.onsuccess=()=>resolve(r.result||[]);r.onerror=()=>reject(r.error);});}
