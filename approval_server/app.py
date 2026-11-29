@@ -1,4 +1,4 @@
-"""VOLMAX mobile approval pilot. Same-origin HTTPS, server-side roles and immutable revisions."""
+"""VOLMAX mobile approval pilot. Same-origin HTTPS, authenticated individual users and immutable revisions."""
 import base64
 import contextlib
 import datetime as dt
@@ -22,7 +22,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 import xlsxwriter
 
 ROOT=Path(__file__).resolve().parent
-ROLES={"accountant","commercial","director"}
+USER_ROLE="member"
 STATUS={"pending","returned","approved","sending","sent","uncertain"}
 MAX_CENTS=10**13
 def now(): return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
@@ -121,7 +121,7 @@ def excel(p):
 
 SCHEMA="""
 CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, role TEXT NOT NULL, password TEXT NOT NULL);
-CREATE UNIQUE INDEX IF NOT EXISTS one_director ON users(role) WHERE role='director';
+DROP INDEX IF EXISTS one_director;
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), csrf TEXT NOT NULL, expires TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS registers(id INTEGER PRIMARY KEY, date TEXT NOT NULL, revision INTEGER NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL, creator TEXT NOT NULL, created TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, UNIQUE(date,revision));
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, register_id INTEGER NOT NULL REFERENCES registers(id), actor TEXT NOT NULL, event TEXT NOT NULL, created TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', details TEXT NOT NULL DEFAULT '{}');
@@ -180,12 +180,11 @@ def create_app(config=None):
     @app.errorhandler(413)
     @app.errorhandler(429)
     def error(e):return jsonify(error=e.description),e.code
-    def role(*roles):
+    def authenticated():
         def wrap(fn):
             @functools.wraps(fn)
             def check(*a,**kw):
                 if not g.user:fail("Войдите в приложение",401)
-                if roles and g.user["role"] not in roles:fail("Нет права на это действие",403)
                 return fn(*a,**kw)
             return check
         return wrap
@@ -197,28 +196,29 @@ def create_app(config=None):
         r=con.execute("SELECT * FROM registers WHERE id=?",(id_,)).fetchone()
         if not r:fail("Реестр не найден",404)
         return r
-    def event(con,id_,kind,note="",details=None,notify=(),actor=None):
+    def event(con,id_,kind,note="",details=None,notify=False,actor=None):
         actor=actor or g.user["id"]
         eid=con.execute("INSERT INTO events(register_id,actor,event,created,note,details) VALUES(?,?,?,?,?,?)",(id_,actor,kind,now(),note,json.dumps(details or {},ensure_ascii=False))).lastrowid
         if notify:
-            slots=",".join("?" for _ in notify)
-            for sub in con.execute("SELECT s.endpoint,s.user_id FROM subscriptions s JOIN users u ON u.id=s.user_id WHERE u.role IN ("+slots+") AND u.id<>?",(*notify,actor)):
+            for sub in con.execute("SELECT s.endpoint,s.user_id FROM subscriptions s WHERE s.user_id<>?",(actor,)):
                 con.execute("INSERT OR IGNORE INTO outbox(event_id,user_id,subscription) VALUES(?,?,?)",(eid,sub["user_id"],sub["endpoint"]))
     def view(r,history=False):
         x=dict(r);x["payload"]=json.loads(x["payload"])
         job=db().execute("SELECT state FROM mail_jobs WHERE register_id=?",(r["id"],)).fetchone()
         x["mailJob"]=job["state"] if job else None
+        approved=db().execute("SELECT actor,created FROM events WHERE register_id=? AND event='approved' ORDER BY id LIMIT 1",(r["id"],)).fetchone()
+        x["approvedBy"]=approved["actor"] if approved else None
+        x["approvedAt"]=approved["created"] if approved else None
         if history:x["events"]=[{**dict(e),"details":json.loads(e["details"])} for e in db().execute("SELECT * FROM events WHERE register_id=? ORDER BY id",(r["id"],))]
         return x
     @app.cli.command("user")
     @click.argument("user_id")
-    @click.argument("user_role",type=click.Choice(sorted(ROLES)))
-    def create_user(user_id,user_role):
+    def create_user(user_id):
         if not re.fullmatch(r"[a-zA-Z0-9_.-]{3,60}",user_id):raise click.ClickException("Invalid login")
         password=getpass.getpass("Password (at least 12 characters): ")
         if len(password)<12:raise click.ClickException("Too short")
         with tx() as con:
-            con.execute("INSERT INTO users VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET role=excluded.role,password=excluded.password",(user_id,user_role,generate_password_hash(password)))
+            con.execute("INSERT INTO users VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET role=excluded.role,password=excluded.password",(user_id,USER_ROLE,generate_password_hash(password)))
             con.execute("DELETE FROM sessions WHERE user_id=?",(user_id,))
             con.execute("DELETE FROM subscriptions WHERE user_id=?",(user_id,))
         click.echo("Account saved. Sessions and subscriptions revoked.")
@@ -260,15 +260,15 @@ def create_app(config=None):
         r.set_cookie("volmax_approval",token,max_age=604800,httponly=True,secure=app.config["COOKIE_SECURE"],samesite="Strict",path="/")
         return r
     @app.post("/api/logout")
-    @role()
+    @authenticated()
     def logout():
         with tx() as con:con.execute("DELETE FROM sessions WHERE token=?",(digest(request.cookies["volmax_approval"]),))
         r=jsonify(ok=True);r.delete_cookie("volmax_approval",path="/",secure=app.config["COOKIE_SECURE"],samesite="Strict");return r
     @app.get("/api/me")
-    @role()
+    @authenticated()
     def me():return jsonify(**dict(g.user),today=today(),vapidPublicKey=os.getenv("PAYMENTS_VAPID_PUBLIC",""),unifiedMail=app.config.get("MAIL_SERVICE") is not None,autoMail=bool(app.config.get("AUTO_MAIL")))
     @app.get("/api/registers")
-    @role()
+    @authenticated()
     def listing():
         start=request.args.get("from");end=request.args.get("to");org=request.args.get("org","").casefold();supplier=request.args.get("supplier","").casefold()
         q="SELECT * FROM registers WHERE 1=1";args=[]
@@ -285,10 +285,10 @@ def create_app(config=None):
             results.append(x)
         return jsonify(registers=results,matchingCents=filtered_total)
     @app.get("/api/registers/<int:id_>")
-    @role()
+    @authenticated()
     def detail(id_):return jsonify(view(get(db(),id_),True))
     @app.post("/api/registers")
-    @role("accountant")
+    @authenticated()
     def submit():
         p=normalize(body())
         with tx() as con:
@@ -296,10 +296,10 @@ def create_app(config=None):
             if last and last["status"]!="returned":fail("За эту дату уже есть действующий реестр. Для новой версии необходим возврат на доработку.",409)
             rev=last["revision"]+1 if last else 1
             id_=con.execute("INSERT INTO registers(date,revision,status,payload,creator,created) VALUES(?,?,?,?,?,?)",(p["date"],rev,"pending",json.dumps(p,ensure_ascii=False),g.user["id"],now())).lastrowid
-            event(con,id_,"submitted",notify=("director","commercial"))
+            event(con,id_,"submitted",notify=True)
         return jsonify(id=id_,revision=rev),201
     @app.post("/api/registers/<int:id_>/decision")
-    @role("director","commercial")
+    @authenticated()
     def decision(id_):
         raw=body();action=raw.get("action")
         if action not in ("approve","return"):fail("Недопустимое решение")
@@ -310,12 +310,12 @@ def create_app(config=None):
             if r["status"]!="pending" or raw.get("version")!=r["version"]:fail("Реестр уже изменился. Обновите страницу.",409)
             status="approved" if action=="approve" else "returned"
             con.execute("UPDATE registers SET status=?,version=version+1 WHERE id=?",(status,id_))
-            event(con,id_,status,note,notify=("accountant","commercial","director"))
+            event(con,id_,status,note,notify=True)
             if status=="approved" and app.config.get("AUTO_MAIL"):
                 con.execute("INSERT INTO mail_jobs(register_id,state) VALUES(?,'queued')",(id_,))
         return jsonify(ok=True)
     @app.get("/api/registers/<int:id_>/excel")
-    @role("accountant")
+    @authenticated()
     def download(id_):
         r=get(db(),id_)
         if r["status"] not in ("approved","sending","sent","uncertain"):fail("Реестр не утверждён",409)
@@ -347,7 +347,7 @@ def create_app(config=None):
                     status="sent" if accepted else "uncertain"
                     con.execute("UPDATE registers SET status=?,version=version+1 WHERE id=?",(status,id_))
                     con.execute("UPDATE mail_jobs SET state=? WHERE register_id=?",(status,id_))
-                    event(con,id_,status,"SMTP принял письмо" if accepted else "Отправка не подтверждена. Проверьте Яндекс перед повтором.",notify=("accountant","director","commercial"),actor="VOLMAX Server")
+                    event(con,id_,status,"SMTP принял письмо" if accepted else "Отправка не подтверждена. Проверьте Яндекс перед повтором.",notify=True,actor="VOLMAX Server")
                 return True
         finally:mail_lock.release()
     def recover_auto_mail():
@@ -358,11 +358,11 @@ def create_app(config=None):
                     id_=row["register_id"]
                     con.execute("UPDATE mail_jobs SET state='uncertain' WHERE register_id=?",(id_,))
                     con.execute("UPDATE registers SET status='uncertain',version=version+1 WHERE id=? AND status='sending'",(id_,))
-                    event(con,id_,"uncertain","Сервер был остановлен во время отправки. Проверьте Яндекс.",notify=("accountant",),actor="VOLMAX Server")
+                    event(con,id_,"uncertain","Сервер был остановлен во время отправки. Проверьте Яндекс.",notify=True,actor="VOLMAX Server")
     app.extensions["process_auto_mail"]=process_auto_mail
     app.extensions["recover_auto_mail"]=recover_auto_mail
     @app.post("/api/registers/<int:id_>/send-mail")
-    @role("accountant")
+    @authenticated()
     def send_mail(id_):
         if app.config.get("AUTO_MAIL"):fail("Рассылка выполняется автоматически после утверждения",409)
         if not mail_lock.acquire(blocking=False):fail("Отправка уже выполняется",409)
@@ -380,7 +380,7 @@ def create_app(config=None):
             orgs={}
             for row in p["rows"]:orgs.setdefault(row["org"],[]).append({"name":row["supplier"],"cents":row["cents"]})
             payload={"date":p["date"],"totalCents":p["totalCents"],"organizations":[{"name":org,"suppliers":rows} for org,rows in orgs.items()],"xlsxBase64":base64.b64encode(excel(p)).decode("ascii")}
-            retry=bool(con.execute("SELECT 1 FROM events WHERE register_id=? AND event='approved' AND note LIKE 'Отметка бухгалтера%'",(id_,)).fetchone())
+            retry=bool(con.execute("SELECT 1 FROM events WHERE register_id=? AND event='approved' AND (note LIKE 'Отметка бухгалтера%' OR note LIKE 'Отметка пользователя%')",(id_,)).fetchone())
             con.execute("UPDATE registers SET status='sending',version=version+1 WHERE id=?",(id_,))
             event(con,id_,"sending")
         try:
@@ -392,10 +392,10 @@ def create_app(config=None):
             if latest["status"]!="sending" or latest["version"]!=r["version"]+1:fail("Статус изменился. Проверьте отправку",409)
             status="sent" if accepted else "uncertain"
             con.execute("UPDATE registers SET status=?,version=version+1 WHERE id=?",(status,id_))
-            event(con,id_,status,"SMTP принял письмо" if accepted else "Проверьте папку «Отправленные» перед повтором",notify=("director","commercial") if accepted else ())
+            event(con,id_,status,"SMTP принял письмо" if accepted else "Проверьте папку «Отправленные» перед повтором",notify=True if accepted else False)
         return jsonify(ok=accepted,status=status)
     @app.post("/api/registers/<int:id_>/send")
-    @role("accountant")
+    @authenticated()
     def send_state(id_):
         if not mail_lock.acquire(blocking=False):fail("Отправка ещё выполняется",409)
         try:return send_state_locked(id_)
@@ -419,10 +419,10 @@ def create_app(config=None):
                     con.execute("INSERT INTO mail_jobs(register_id,state,force) VALUES(?,'queued',1) ON CONFLICT(register_id) DO UPDATE SET state='queued',force=1",(id_,))
                 else:
                     con.execute("UPDATE mail_jobs SET state='sent' WHERE register_id=?",(id_,))
-            event(con,id_,status, "Отметка бухгалтера; фактический перевод средств не подтверждается" if action.startswith("resolve") else "Результат локального SMTP, сообщённый приложением" if action=="accepted" else "",notify=("director","commercial") if status=="sent" else ())
+            event(con,id_,status, "Отметка пользователя; фактический перевод средств не подтверждается" if action.startswith("resolve") else "Результат локального SMTP, сообщённый приложением" if action=="accepted" else "",notify=True if status=="sent" else False)
         return jsonify(ok=True,version=r["version"]+1,status=status)
     @app.post("/api/subscriptions")
-    @role()
+    @authenticated()
     def subscription():
         raw=body();endpoint=raw.get("endpoint");keys=raw.get("keys")
         if not isinstance(endpoint,str) or len(endpoint)>2000 or not isinstance(keys,dict):fail("Неверная подписка")
@@ -434,7 +434,7 @@ def create_app(config=None):
         with tx() as con:con.execute("INSERT INTO subscriptions VALUES(?,?,?) ON CONFLICT(endpoint) DO UPDATE SET user_id=excluded.user_id,data=excluded.data",(endpoint,g.user["id"],json.dumps({"endpoint":endpoint,"keys":keys,"showSummary":raw.get("showSummary") is True})))
         return jsonify(ok=True)
     @app.post("/api/unsubscribe")
-    @role()
+    @authenticated()
     def unsubscribe():
         endpoint=body().get("endpoint")
         if not isinstance(endpoint,str):fail("Неверная подписка")
@@ -450,9 +450,8 @@ def create_app(config=None):
     @app.get("/desktop/")
     def desktop():
         if not g.user:return redirect("/?desktop=1")
-        if g.user["role"]!="accountant":return redirect("/")
         return send_from_directory(app.config["DIST"],"index.html")
     @app.get("/desktop/assets/<path:file>")
-    @role("accountant")
+    @authenticated()
     def desktop_assets(file):return send_from_directory(Path(app.config["DIST"])/"assets",file)
     return app

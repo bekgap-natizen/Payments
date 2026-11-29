@@ -34,13 +34,13 @@ class ApprovalTest(unittest.TestCase):
         r=self.post("bookkeeper","/api/registers",self.payload(total));self.assertEqual(r.status_code,201,r.json);return r.json["id"]
     def test_auth_and_roles(self):
         self.assertEqual(self.app.test_client().get("/api/registers").status_code,401)
-        self.assertEqual(self.post("observer","/api/registers",self.payload()).status_code,403)
         self.assertEqual(self.post("bookkeeper","/api/registers",self.payload(),csrf=False).status_code,403)
         self.assertEqual(self.post("bookkeeper","/api/registers",self.payload(),origin="https://wrong.invalid").status_code,403)
-        id_=self.submit()
+        id_=self.post("observer","/api/registers",self.payload()).json["id"]
         self.assertEqual(self.post("observer",f"/api/registers/{id_}/decision",{"action":"approve","version":1}).status_code,200)
+        self.assertEqual(self.get("bookkeeper",f"/api/registers/{id_}").json["approvedBy"],"observer")
         self.assertEqual(self.post("director",f"/api/registers/{id_}/decision",{"action":"approve","version":1}).status_code,409)
-        self.assertEqual(self.post("bookkeeper",f"/api/registers/{id_}/decision",{"action":"approve","version":1}).status_code,403)
+        self.assertEqual(self.post("bookkeeper",f"/api/registers/{id_}/decision",{"action":"approve","version":1}).status_code,409)
         self.assertEqual(self.get("bookkeeper",f"/api/registers/{id_}/excel").status_code,200)
     def test_return_revision_and_history(self):
         id_=self.submit()
@@ -56,7 +56,7 @@ class ApprovalTest(unittest.TestCase):
         old=self.get("director",f"/api/registers/{id_}").json
         self.assertEqual(old["payload"]["totalCents"],150000)
         self.assertEqual(old["events"][-1]["note"],"Reduce payment")
-        self.assertEqual(self.get("director",f"/api/registers/{new}/excel").status_code,403)
+        self.assertEqual(self.get("director",f"/api/registers/{new}/excel").status_code,200)
         x=self.get("bookkeeper",f"/api/registers/{new}/excel")
         self.assertEqual(x.status_code,200)
         # Verify with the existing production mail companion's workbook validator.
@@ -124,8 +124,7 @@ class ApprovalTest(unittest.TestCase):
         path=f"/api/registers/{id_}/send-mail"
         self.assertEqual(self.post("bookkeeper",path,{"version":1}).status_code,409)
         self.post("observer",f"/api/registers/{id_}/decision",{"action":"approve","version":1})
-        self.assertEqual(self.post("director",path,{"version":2}).status_code,403)
-        r=self.post("bookkeeper",path,{"version":2,"totalCents":1})
+        r=self.post("director",path,{"version":2,"totalCents":1})
         self.assertEqual(r.json,{"ok":True,"status":"sent"})
         self.assertEqual(fake.payloads[0][0]["totalCents"],150000)
         self.assertEqual(self.post("bookkeeper",path,{"version":2}).status_code,409)
@@ -190,6 +189,23 @@ class ApprovalTest(unittest.TestCase):
         self.assertFalse(self.app.extensions["process_auto_mail"]())
         self.assertEqual(fake.calls,1)
         self.assertEqual(self.get("bookkeeper",f"/api/registers/{second}").json["status"],"sent")
+    def test_named_pair_and_revoke(self):
+        import secrets, hashlib
+        sys.path.insert(0,str(Path(__file__).resolve().parent.parent/"mail_server"))
+        from mobile_host import MobileHost
+        host=MobileHost(self.tmp.name,None);host.db=Path(self.path);host.running=True;host.origin=ORIGIN
+        invite=host.invite("Example Person")
+        client=self.app.test_client()
+        r=client.post("/api/pair",json={"code":invite["code"]},headers={"Origin":ORIGIN})
+        self.assertEqual(r.status_code,200)
+        self.assertEqual(client.get("/api/me").json["id"],"Example Person")
+        created=client.post("/api/registers",json=self.payload(),headers={"Origin":ORIGIN,"X-CSRF-Token":r.json["csrf"]})
+        self.assertEqual(created.status_code,201)
+        id_=created.json["id"]
+        self.assertEqual(client.post(f"/api/registers/{id_}/decision",json={"action":"approve","version":1},headers={"Origin":ORIGIN,"X-CSRF-Token":r.json["csrf"]}).status_code,200)
+        self.assertEqual(self.get("observer",f"/api/registers/{id_}").json["approvedBy"],"Example Person")
+        host.revoke("Example Person")
+        self.assertEqual(client.get("/api/me").status_code,401)
     def test_wrong_total_duplicate(self):
         p=self.payload();p["totalCents"]+=1
         self.assertEqual(self.post("bookkeeper","/api/registers",p).status_code,400)

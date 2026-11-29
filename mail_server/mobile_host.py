@@ -16,7 +16,15 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 PORT=8780
-ROLES={"accountant":"Бухгалтер","director":"Генеральный директор","commercial":"Коммерческий директор"}
+import re
+import unicodedata
+
+def validate_login(login):
+    if not isinstance(login,str):raise ValueError("Укажите персональный логин")
+    login=unicodedata.normalize("NFC",login).strip()
+    if not re.fullmatch(r"[\w][\w .@-]{1,59}",login) or login.casefold() in {"volmax server","accountant","director","commercial"}:
+        raise ValueError("Укажите персональный логин от 2 до 60 символов: буквы, цифры, пробел, точка, @, дефис или подчёркивание")
+    return login
 host=None
 
 class MobileHost:
@@ -86,8 +94,8 @@ class MobileHost:
             threading.Thread(target=mail_loop,name="automatic-mail",daemon=True).start()
             return self.status()
 
-    def invite(self,role):
-        if role not in ROLES:raise ValueError("Неизвестная роль")
+    def invite(self,login):
+        login=validate_login(login)
         if not self.running:raise ValueError("Сначала настройте HTTPS-адрес мобильной части")
         import qrcode
         from werkzeug.security import generate_password_hash
@@ -95,19 +103,20 @@ class MobileHost:
         expires=(dt.datetime.now(dt.timezone.utc)+dt.timedelta(minutes=15)).isoformat(timespec="seconds")
         with sqlite3.connect(self.db,timeout=15) as con:
             con.execute("PRAGMA foreign_keys=ON")
-            con.execute("INSERT OR IGNORE INTO users VALUES(?,?,?)",(role,role,generate_password_hash(secrets.token_urlsafe(32))))
-            con.execute("DELETE FROM invitations WHERE user_id=? OR expires<=?",(role,dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")))
-            con.execute("INSERT INTO invitations VALUES(?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),role,expires))
+            con.execute("INSERT OR IGNORE INTO users VALUES(?,?,?)",(login,"member",generate_password_hash(secrets.token_urlsafe(32))))
+            con.execute("DELETE FROM invitations WHERE user_id=? OR expires<=?",(login,dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")))
+            con.execute("INSERT INTO invitations VALUES(?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),login,expires))
         link=self.origin+"/#pair="+token
         img=qrcode.make(link);buf=io.BytesIO();img.save(buf,format="PNG")
-        return {"role":ROLES[role],"code":token,"link":link,"qr":"data:image/png;base64,"+base64.b64encode(buf.getvalue()).decode("ascii")}
+        return {"login":login,"code":token,"link":link,"qr":"data:image/png;base64,"+base64.b64encode(buf.getvalue()).decode("ascii")}
 
-    def revoke(self,role):
-        if role not in ROLES:raise ValueError("Неизвестная роль")
+    def revoke(self,login):
+        if login in ("accountant","director","commercial"):pass # revoke old pilot identities
+        else:login=validate_login(login)
         if not self.db.exists():return {"ok":True}
         with sqlite3.connect(self.db,timeout=15) as con:
             for table in ("invitations","sessions","subscriptions"):
-                con.execute("DELETE FROM "+table+" WHERE user_id=?",(role,))
+                con.execute("DELETE FROM "+table+" WHERE user_id=?",(login,))
         return {"ok":True}
 
 def attach(home,service):
@@ -121,11 +130,11 @@ def panel():
     # This HTML is inserted only into the existing localhost setup page.
     from html import escape
     st=host.status()
-    return """<hr><h2>Мобильное приложение</h2><p>ВОЛМАКС Платежи · """+("запущено" if st["running"] else "не настроено")+"""</p><small>Почтовый сервер не публикуется в интернете. Мобильный модуль слушает отдельный локальный порт 8780. Один раз подключите HTTPS-адрес через свой маршрутизатор или обратный прокси.</small><label>HTTPS-адрес мобильного приложения</label><input id="mobile-origin" placeholder="https://..." value=" """+escape(st["origin"],quote=True)+""""><button id="mobile-start">Подключить мобильный модуль</button><p>"""+escape(st["error"])+"""</p><label>Кого подключаем</label><select id="mobile-role" style="width:100%;padding:12px"><option value="director">Генеральный директор</option><option value="commercial">Коммерческий директор</option><option value="accountant">Бухгалтер</option></select><button id="mobile-invite">Подключить устройство (QR)</button><button id="mobile-revoke" style="background:#526776">Отозвать подключения выбранного сотрудника</button><div id="mobile-result" style="overflow-wrap:anywhere"></div><img id="mobile-qr" alt="QR-код подключения" hidden style="width:100%;max-width:280px"><script>
+    return """<hr><h2>Мобильное приложение</h2><p>ВОЛМАКС Платежи · """+("запущено" if st["running"] else "не настроено")+"""</p><small>Почтовый сервер не публикуется в интернете. Мобильный модуль слушает отдельный локальный порт 8780. Один раз подключите HTTPS-адрес через свой маршрутизатор или обратный прокси.</small><label>HTTPS-адрес мобильного приложения</label><input id="mobile-origin" placeholder="https://..." value=" """+escape(st["origin"],quote=True)+""""><button id="mobile-start">Подключить мобильный модуль</button><p>"""+escape(st["error"])+"""</p><label>Персональный логин</label><input id="mobile-login" maxlength="60" placeholder="Имя Фамилия или рабочий логин"><small>Один и тот же логин используйте на своих устройствах. Все пользователи имеют одинаковые права. Для отзыва старой привязки введите accountant, director или commercial.</small><button id="mobile-invite">Подключить устройство (QR)</button><button id="mobile-revoke" style="background:#526776">Отозвать подключения пользователя</button><div id="mobile-result" style="overflow-wrap:anywhere"></div><img id="mobile-qr" alt="QR-код подключения" hidden style="width:100%;max-width:280px"><script>
 window.addEventListener('DOMContentLoaded',()=>{
- const out=document.getElementById('mobile-result'),qr=document.getElementById('mobile-qr'),role=()=>document.getElementById('mobile-role').value;
+ const out=document.getElementById('mobile-result'),qr=document.getElementById('mobile-qr'),login=()=>document.getElementById('mobile-login').value.trim();
  document.getElementById('mobile-start').onclick=async()=>{try{await call('/local/mobile/start',{origin:document.getElementById('mobile-origin').value.trim()});location.reload()}catch(e){out.textContent=e.message}};
- document.getElementById('mobile-invite').onclick=async()=>{try{const data=await call('/local/mobile/invite',{role:role()});qr.src=data.qr;qr.hidden=false;out.replaceChildren();const p=document.createElement('p');p.textContent=data.role+' · QR и код действуют 15 минут, только один раз.';const a=document.createElement('a');a.href=data.link;a.textContent='Открыть ссылку подключения';const code=document.createElement('p');code.textContent='Код: '+data.code;const copy=document.createElement('button');copy.textContent='Скопировать код';copy.onclick=()=>navigator.clipboard.writeText(data.code).catch(()=>{});out.append(p,a,code,copy)}catch(e){out.textContent=e.message}};
- document.getElementById('mobile-revoke').onclick=async()=>{if(!confirm('Отозвать все подключения выбранного сотрудника?'))return;try{await call('/local/mobile/revoke',{role:role()});qr.hidden=true;out.textContent='Подключения отозваны.'}catch(e){out.textContent=e.message}};
+ document.getElementById('mobile-invite').onclick=async()=>{try{const data=await call('/local/mobile/invite',{login:login()});qr.src=data.qr;qr.hidden=false;out.replaceChildren();const p=document.createElement('p');p.textContent=data.login+' · QR и код действуют 15 минут, только один раз.';const a=document.createElement('a');a.href=data.link;a.textContent='Открыть ссылку подключения';const code=document.createElement('p');code.textContent='Код: '+data.code;const copy=document.createElement('button');copy.textContent='Скопировать код';copy.onclick=()=>navigator.clipboard.writeText(data.code).catch(()=>{});out.append(p,a,code,copy)}catch(e){out.textContent=e.message}};
+ document.getElementById('mobile-revoke').onclick=async()=>{if(!confirm('Отозвать все подключения выбранного сотрудника?'))return;try{await call('/local/mobile/revoke',{login:login()});qr.hidden=true;out.textContent='Подключения отозваны.'}catch(e){out.textContent=e.message}};
 });
 </script>"""

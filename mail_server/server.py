@@ -509,8 +509,8 @@ def make_handler(service):
                     if mobile_host is None or mobile_host.host is None:raise MailError("Мобильный модуль не установлен")
                     try:
                         if self.path=="/local/mobile/start": result=mobile_host.host.start(data.get("origin"))
-                        elif self.path=="/local/mobile/invite": result=mobile_host.host.invite(data.get("role"))
-                        elif self.path=="/local/mobile/revoke": result=mobile_host.host.revoke(data.get("role"))
+                        elif self.path=="/local/mobile/invite": result=mobile_host.host.invite(data.get("login"))
+                        elif self.path=="/local/mobile/revoke": result=mobile_host.host.revoke(data.get("login"))
                         else:return self._json(404,{"error":"Not found"})
                     except (ValueError,OSError) as exc:raise MailError(str(exc))
                     return self._json(200,result)

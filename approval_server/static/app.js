@@ -4,7 +4,6 @@ const e=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt
 const rub=n=>new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',maximumFractionDigits:0,minimumFractionDigits:0}).format(n/100);
 const fmt=d=>d?d.slice(0,10).split('-').reverse().join('.'):'—';
 const labels={pending:'На согласовании',returned:'На доработке',approved:'Утверждено',sending:'Отправляется',sent:'Письмо отправлено',uncertain:'Проверить отправку',submitted:'На согласовании'};
-const roles={accountant:'Бухгалтер',commercial:'Коммерческий директор',director:'Генеральный директор'};
 let me=null,mode='overview',current=null,busy=false,timer,query={from:'',to:'',org:'',supplier:''};
 const invite=new URLSearchParams(location.hash.slice(1)).get('pair')||'';if(invite)history.replaceState(null,'',location.pathname+location.search);
 const notice=message=>{ $('notice').textContent=message;clearTimeout(timer);timer=setTimeout(()=>$('notice').textContent='',7000); };
@@ -17,12 +16,12 @@ function loginView(){
  $('logout').hidden=true;$('main').innerHTML='<h1>Согласование платежей</h1><div class="card"><h2>Войти</h2><form id="login"><label for="login-name">Логин</label><input id="login-name" autocomplete="username" required><label for="login-password">Пароль</label><input id="login-password" type="password" autocomplete="current-password" required><p><button class="primary" type="submit">Войти</button></p></form></div><div class="card"><h2>Подключить устройство</h2><form id="pair"><label for="pair-code">Одноразовый код из VOLMAX Server</label><input id="pair-code" value="'+e(invite)+'" autocomplete="off" required><p><button class="primary" type="submit">Подключить</button></p></form><small>На iPhone сначала добавьте приложение на экран «Домой». Если установленное приложение не сохранило вход, создайте новый код подключения.</small></div><p class="muted">Доступ только сотрудникам. Реестры не сохраняются в кэше телефона.</p>';
 }
 async function init(){
- try{me=await api('/api/me');$('logout').hidden=false;if(me.role==='accountant'&&new URLSearchParams(location.search).get('desktop')==='1'){location.replace('/desktop/');return;}const id=Number(new URLSearchParams(location.search).get('register'));if(Number.isSafeInteger(id)&&id>0){mode='today';await show(id);}else await list();}
+ try{me=await api('/api/me');$('logout').hidden=false;if(new URLSearchParams(location.search).get('desktop')==='1'){location.replace('/desktop/');return;}const id=Number(new URLSearchParams(location.search).get('register'));if(Number.isSafeInteger(id)&&id>0){mode='today';await show(id);}else await list();}
  catch(err){if(!me)loginView();else notice(err.message);}
  if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 }
 function renderTop(){
- return '<nav class="tabs" aria-label="Разделы">'+[['overview','▦ Обзор'],['today','▤ Согласование'],['history','◷ История']].map(([id,label])=>'<button data-mode="'+id+'" class="'+(mode===id?'active':'')+'">'+label+'</button>').join('')+'</nav><div class="utilities"><small>'+e(roles[me.role])+'</small><button data-action="refresh">Обновить</button><button data-action="push">Уведомления</button>'+(me.role==='accountant'?'<a class="btn" href="/desktop/">Рабочее место</a>':'')+'</div>';
+ return '<nav class="tabs" aria-label="Разделы">'+[['overview','▦ Обзор'],['today','▤ Согласование'],['history','◷ История']].map(([id,label])=>'<button data-mode="'+id+'" class="'+(mode===id?'active':'')+'">'+label+'</button>').join('')+'</nav><div class="utilities"><small>'+e(me.id)+'</small><button data-action="refresh">Обновить</button><button data-action="push">Уведомления</button>'+'<a class="btn" href="/desktop/">Рабочее место</a>'+'</div>';
 }
 const groupsOf=rows=>{const groups=new Map();for(const row of rows){if(!groups.has(row.org))groups.set(row.org,[]);groups.get(row.org).push(row);}return groups};
 const sum=(rows,k)=>rows.reduce((n,r)=>n+r[k],0);
@@ -49,23 +48,24 @@ async function list(){
  if(mode==='today')content+='<h1>Платежи на дату</h1>';
  else content+='<h1>История платежей</h1><form id="filters" class="card"><div class="grid"><div><label>С даты</label><input name="from" type="date" value="'+e(query.from)+'"></div><div><label>По дату</label><input name="to" type="date" value="'+e(query.to)+'"></div><div><label>Организация</label><input name="org" value="'+e(query.org)+'" placeholder="Все организации"></div><div><label>Поставщик</label><input name="supplier" value="'+e(query.supplier)+'" placeholder="Все поставщики"></div></div><p><button class="primary wide" type="submit">Найти</button></p></form><div class="card kpi"><div class="label">Утверждено за период</div><div class="value">'+rub(result.matchingCents)+'</div></div>';
  if(!rows.length)content+='<div class="card"><p>Нет реестров за выбранный период.</p></div>';
- else for(const r of rows)content+='<button class="record" data-register="'+r.id+'"><div class="line"><span>'+fmt(r.date)+' · версия '+r.revision+'</span>'+badge(r.status)+'</div><div class="total">'+rub(r.matchingCents)+'</div><small>'+r.payload.rows.length+' поставщиков</small></button>';
+ else for(const r of rows)content+='<button class="record" data-register="'+r.id+'"><div class="line"><span>'+fmt(r.date)+' · версия '+r.revision+'</span>'+badge(r.status)+'</div><div class="total">'+rub(r.matchingCents)+'</div><small>'+r.payload.rows.length+' поставщиков'+(r.approvedBy?' · Утвердил: '+e(r.approvedBy):'')+'</small></button>';
  $('main').innerHTML=content;
 }
 async function show(id){
  const r=await api('/api/registers/'+id);current=r;
  const status=approvedStatuses.includes(r.status)?'approved':r.status;
  const total=label=>'<div class="card kpi"><div class="line total-head"><span class="label">'+label+'</span>'+badge(status)+'</div><div class="total">'+rub(r.payload.totalCents)+'</div></div>';
- let html=renderTop()+'<h1>Платежи на дату</h1><small>'+fmt(r.date)+' · Версия '+r.revision+' · '+e(roles[me.role])+'</small>'+total('Всего к оплате');
+ let html=renderTop()+'<h1>Платежи на дату</h1><small>'+fmt(r.date)+' · Версия '+r.revision+' · '+e(me.id)+'</small>'+total('Всего к оплате');
  for(const [org,rows] of groupsOf(r.payload.rows)){
    html+='<h2>'+e(org)+'</h2>';
    for(const row of rows)html+='<div class="supplier-row"><span>'+e(row.supplier)+'</span><b>'+rub(row.cents)+'</b></div>';
    html+='<div class="line orgtotal"><span>ИТОГО</span><b>'+rub(sum(rows,'cents'))+'</b></div>';
  }
  html+=total('ВСЕГО К ОПЛАТЕ');
- if(['director','commercial'].includes(me.role)&&r.status==='pending')html+='<div id="decision-actions" class="decision-actions"><button class="approve wide" data-action="approve">✓ Утвердить реестр</button><button class="wide" data-action="return-form">На доработку</button></div><div id="return-form" class="card" hidden><label for="decision-note">Причина возврата</label><textarea id="decision-note" maxlength="2000" rows="3" placeholder="Комментарий бухгалтеру"></textarea><div class="actions"><button data-action="cancel-return">Отмена</button><button class="warn" data-action="return">Вернуть бухгалтеру</button></div></div>';
+ if(r.approvedBy)html+='<div class="card"><b>Утвердил: '+e(r.approvedBy)+'</b><small>'+e(new Date(r.approvedAt).toLocaleString('ru-RU'))+'</small></div>';
+ if(r.status==='pending')html+='<div id="decision-actions" class="decision-actions"><button class="approve wide" data-action="approve">✓ Утвердить реестр</button><button class="wide" data-action="return-form">На доработку</button></div><div id="return-form" class="card" hidden><label for="decision-note">Причина возврата</label><textarea id="decision-note" maxlength="2000" rows="3" placeholder="Комментарий к реестру"></textarea><div class="actions"><button data-action="cancel-return">Отмена</button><button class="warn" data-action="return">Вернуть на доработку</button></div></div>';
  if(me.autoMail&&approvedStatuses.includes(r.status))html+='<div class="card"><b>'+e(r.status==='sent'?'Письмо отправлено (SMTP принял)':r.status==='uncertain'?'Отправка не подтверждена — проверить Яндекс':r.status==='sending'?'Отправляется по почте':r.mailJob==='queued'?'Утверждено · ожидает автоматической отправки':'Утверждено')+'</b></div>';
- if(me.role==='accountant'&&approvedStatuses.includes(r.status)){
+ if(approvedStatuses.includes(r.status)){
   html+='<div class="card actions"><a class="btn" href="/api/registers/'+r.id+'/excel">Скачать Excel</a>';
   if(r.status==='approved'&&!me.autoMail)html+='<button class="primary" data-action="send">Отправить по почте</button>';
   if(r.status==='uncertain'||(!me.autoMail&&r.status==='sending'))html+='<p>Проверьте папку «Отправленные» Яндекса. Не повторяйте отправку вслепую.</p><button data-action="resolve_sent">Письмо найдено</button><button class="warn" data-action="resolve_retry">Разрешить повтор после проверки</button>';

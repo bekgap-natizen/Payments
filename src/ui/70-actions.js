@@ -68,7 +68,7 @@ async function action(k,act){const r=currentRow(k);if(!r)return toast('Нет п
  verify();state.plans[planId(k)]={...prev,manual:true,status:'draft',changedAt:new Date().toISOString()};saveLocal('plans',state.plans);draw();return;
  }
  if(act==='approve'){
- if(typeof approvalHosted==='function'&&approvalHosted())throw Error('Утверждение выполняет один из директоров в разделе согласования');
+ if(typeof approvalHosted==='function'&&approvalHosted())throw Error('Утвердите реестр в разделе согласования');
  if(r.planNeedsReview)throw Error('Изменился отчёт или отсрочка: пересоздайте выбор по документам');
  const sum=checkTotal(r,prev.items||{});if(!sum)throw Error('Сначала выберите документы галочками');
  if(paymentBlocked(r))throw Error('Долг по поставщику требует сверки');

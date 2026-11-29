@@ -13,11 +13,10 @@ async function submitApproval(){
   const overview=model.active.filter(r=>r.debtCents>0||r.dueCents>0).map(r=>({org:r.org,supplier:r.supplier,debtCents:r.debtCents,dueCents:r.dueCents}));
   const payload={date:state.date,totalCents:selection.cents,rows,overview};
   const stamp=JSON.stringify([state.date,state.snapshot.fingerprint,state.settings,state.plans]);
-  if(!await appDialog('Отправить на согласование директорам реестр на '+rub(payload.totalCents)+' за '+fmtDate(payload.date)+'?\\nПосле отправки версия фиксируется. Для изменения потребуется возврат на доработку.',{title:'На согласование',ok:'Отправить'}))return;
+  if(!await appDialog('Отправить на согласование реестр на '+rub(payload.totalCents)+' за '+fmtDate(payload.date)+'?\\nПосле отправки версия фиксируется. Для изменения потребуется возврат на доработку.',{title:'На согласование',ok:'Отправить'}))return;
   const profile=await fetch('/api/me',{credentials:'same-origin',cache:'no-store'});
   if(!profile.ok)throw Error('Войдите в приложение заново');
   const me=await profile.json();
-  if(me.role!=='accountant')throw Error('Только бухгалтер может отправить реестр');
   if(JSON.stringify([state.date,state.snapshot?.fingerprint,state.settings,state.plans])!==stamp)throw Error('Реестр изменился. Повторите отправку');
   const response=await fetch('/api/registers',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','X-CSRF-Token':me.csrf},body:JSON.stringify(payload)});
   const result=await response.json();
