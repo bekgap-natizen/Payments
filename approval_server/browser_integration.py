@@ -37,7 +37,7 @@ def run():
                     expect(page.get_by_role("heading",name="Обзор платежей")).to_be_visible()
                     return page
                 pc=login("accountant")
-                pc.get_by_role("link",name="Рабочее место бухгалтера").click()
+                pc.get_by_role("link",name="Рабочее место").click()
                 expect(pc.locator("#page-import")).to_be_visible()
                 pc.evaluate("""async () => {
                   const store='volmax-payments-prototype-v1',date='2026-01-20';

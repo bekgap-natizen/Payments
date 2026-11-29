@@ -22,7 +22,7 @@ async function init(){
  if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 }
 function renderTop(){
- return '<nav class="tabs" aria-label="Разделы">'+[['overview','▦ Обзор'],['today','▤ Согласование'],['history','◷ История']].map(([id,label])=>'<button data-mode="'+id+'" class="'+(mode===id?'active':'')+'">'+label+'</button>').join('')+'</nav><div class="utilities"><small>'+e(roles[me.role])+'</small><button data-action="refresh">Обновить</button><button data-action="push">Уведомления</button>'+(me.role==='accountant'?'<a class="btn" href="/desktop/">Рабочее место бухгалтера</a>':'')+'</div>';
+ return '<nav class="tabs" aria-label="Разделы">'+[['overview','▦ Обзор'],['today','▤ Согласование'],['history','◷ История']].map(([id,label])=>'<button data-mode="'+id+'" class="'+(mode===id?'active':'')+'">'+label+'</button>').join('')+'</nav><div class="utilities"><small>'+e(roles[me.role])+'</small><button data-action="refresh">Обновить</button><button data-action="push">Уведомления</button>'+(me.role==='accountant'?'<a class="btn" href="/desktop/">Рабочее место</a>':'')+'</div>';
 }
 const groupsOf=rows=>{const groups=new Map();for(const row of rows){if(!groups.has(row.org))groups.set(row.org,[]);groups.get(row.org).push(row);}return groups};
 const sum=(rows,k)=>rows.reduce((n,r)=>n+r[k],0);
