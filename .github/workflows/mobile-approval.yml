@@ -74,9 +74,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Shortcut creation failed" }
           $name = (-join @(0x412,0x41E,0x41B,0x41C,0x410,0x41A,0x421,32,0x41F,0x43B,0x430,0x442,0x435,0x436,0x438).ForEach({[char]$_})) + ".lnk"
           $linkPath = Join-Path $desktop $name
-          $link = (New-Object -ComObject WScript.Shell).CreateShortcut($linkPath)
+          $asciiCheck = Join-Path $desktop "VOLMAX-Shortcut-Verify.lnk"
+          if (!(Test-Path -LiteralPath $linkPath)) { throw "Unicode shortcut missing" }
+          Copy-Item -LiteralPath $linkPath -Destination $asciiCheck
+          $link = (New-Object -ComObject WScript.Shell).CreateShortcut($asciiCheck)
           if (!(Test-Path $linkPath) -or $link.Arguments -notlike "*Payments.vbs*" -or $link.IconLocation -notlike "*VOLMAX.ico*") { throw "Shortcut target or icon incorrect" }
-          Remove-Item $linkPath
+          Remove-Item -LiteralPath $linkPath,$asciiCheck
           Compress-Archive -Path "$root/*" -DestinationPath release/VOLMAX-Server-Windows-Pilot.zip -Force
       - uses: actions/upload-artifact@v4
         with:
