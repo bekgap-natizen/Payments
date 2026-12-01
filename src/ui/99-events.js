@@ -1,5 +1,7 @@
 // All interactions are delegated; rerender never destroys the application state.
 document.addEventListener('click',async e=>{
+ if(e.target.closest('#supplier-settings-export'))return exportSupplierBackup();
+ if(e.target.closest('#supplier-settings-import'))return $('supplier-settings-file')?.click();
  const vendorCheck=e.target.closest('[data-supplier-select]');
  if(vendorCheck){e.preventDefault();e.stopPropagation();const k=vendorCheck.dataset.supplierSelect;const row=currentRow(k);
  if(row&&!vendorCheck.disabled)await action(k,'toggle-supplier');return;}
@@ -12,6 +14,7 @@ document.addEventListener('click',async e=>{
  const btn=e.target.closest('[data-act]');if(btn)return action(btn.dataset.key,btn.dataset.act);
 });
 document.addEventListener('change',e=>{const el=e.target;
+ if(el.id==='supplier-settings-file'){const file=el.files?.[0];el.value='';void importSupplierBackup(file);return;}
  if(el.id==='report-date'){state.importDate=el.value;return;}
  if(el.id==='excel-file'){const file=el.files?.[0];const label=$('selected-file');if(label)label.textContent=file?.name||'Файл не выбран';if(file)void importReport(file,state.importDate);return;}
  if(el.id==='supplier-org'){state.supplierOrg=el.value;draw();return;}

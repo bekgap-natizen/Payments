@@ -77,12 +77,14 @@ class ApprovalTest(unittest.TestCase):
         for user in ("bookkeeper","observer","director"):
             self.assertEqual(self.post(user,"/api/subscriptions",{"endpoint":"https://fcm.googleapis.com/fcm/send/"+user,"keys":{"p256dh":"a"*87,"auth":"b"*22}}).status_code,200)
         self.assertEqual(self.post("observer","/api/subscriptions",{"endpoint":"https://localhost/private","keys":{"p256dh":"a"*87,"auth":"b"*22}}).status_code,400)
+        self.assertEqual(self.post("bookkeeper","/api/subscriptions",{"endpoint":"https://fcm.googleapis.com/fcm/send/second-device","keys":{"p256dh":"a"*87,"auth":"b"*22}}).status_code,200)
         id_=self.submit()
         with sqlite3.connect(self.path) as con:
-            self.assertEqual(set(x[0] for x in con.execute("SELECT user_id FROM outbox")),{"observer","director"})
+            self.assertEqual(set(x[0] for x in con.execute("SELECT user_id FROM outbox")),{"bookkeeper","observer","director"})
+            self.assertEqual(con.execute("SELECT count(*) FROM outbox WHERE user_id='bookkeeper'").fetchone()[0],2)
         self.post("director",f"/api/registers/{id_}/decision",{"action":"approve","version":1})
         with sqlite3.connect(self.path) as con:
-            self.assertEqual(set(x[0] for x in con.execute("SELECT o.user_id FROM outbox o JOIN events e ON o.event_id=e.id WHERE e.event='approved'")),{"bookkeeper","observer"})
+            self.assertEqual(set(x[0] for x in con.execute("SELECT o.user_id FROM outbox o JOIN events e ON o.event_id=e.id WHERE e.event='approved'")),{"bookkeeper","observer","director"})
     def test_commercial_notification_and_overview(self):
         for user in ("bookkeeper","observer","director"):
             self.post(user,"/api/subscriptions",{"endpoint":"https://fcm.googleapis.com/fcm/send/"+user,"keys":{"p256dh":"a"*87,"auth":"b"*22}})
@@ -93,7 +95,7 @@ class ApprovalTest(unittest.TestCase):
         id_=r.json["id"]
         self.assertEqual(self.post("observer",f"/api/registers/{id_}/decision",{"action":"approve","version":1}).status_code,200)
         with sqlite3.connect(self.path) as con:
-            self.assertEqual(set(x[0] for x in con.execute("SELECT o.user_id FROM outbox o JOIN events e ON o.event_id=e.id WHERE e.event='approved'")),{"bookkeeper","director"})
+            self.assertEqual(set(x[0] for x in con.execute("SELECT o.user_id FROM outbox o JOIN events e ON o.event_id=e.id WHERE e.event='approved'")),{"bookkeeper","observer","director"})
         detail=self.get("director",f"/api/registers/{id_}").json
         self.assertEqual(detail["payload"]["overview"],p["overview"])
         self.assertEqual(detail["events"][-1]["actor"],"observer")

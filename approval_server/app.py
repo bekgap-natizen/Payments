@@ -200,7 +200,7 @@ def create_app(config=None):
         actor=actor or g.user["id"]
         eid=con.execute("INSERT INTO events(register_id,actor,event,created,note,details) VALUES(?,?,?,?,?,?)",(id_,actor,kind,now(),note,json.dumps(details or {},ensure_ascii=False))).lastrowid
         if notify:
-            for sub in con.execute("SELECT s.endpoint,s.user_id FROM subscriptions s WHERE s.user_id<>?",(actor,)):
+            for sub in con.execute("SELECT endpoint,user_id FROM subscriptions"):
                 con.execute("INSERT OR IGNORE INTO outbox(event_id,user_id,subscription) VALUES(?,?,?)",(eid,sub["user_id"],sub["endpoint"]))
     def view(r,history=False):
         x=dict(r);x["payload"]=json.loads(x["payload"])
