@@ -40,6 +40,8 @@ class MobileHost:
         self.running=False
         self.error=""
         self.lock=threading.RLock()
+        self.operations=threading.Lock()
+        self.stopping=False
         self.tunnel=Tunnel(self.home)
 
     def status(self):
@@ -76,6 +78,16 @@ class MobileHost:
             public=base64.urlsafe_b64encode(key.public_key().public_bytes(serialization.Encoding.X962,serialization.PublicFormat.UncompressedPoint)).decode().rstrip("=")
             os.environ.update(PAYMENTS_DB=str(self.db),PAYMENTS_ORIGIN=origin,PAYMENTS_VAPID_PUBLIC=public,PAYMENTS_VAPID_PRIVATE=str(keyfile),PAYMENTS_VAPID_SUBJECT=origin)
             app=create_app({"DB":str(self.db),"PUBLIC_ORIGIN":origin,"DIST":str(self.root/"dist"),"MAIL_SERVICE":self.mail,"AUTO_MAIL":True})
+            from flask import g, request, jsonify
+            @app.before_request
+            def update_gate():
+                if request.method in ("GET","HEAD","OPTIONS"):return
+                self.operations.acquire()
+                g.volmax_operation=True
+                if self.stopping:return jsonify(error="Сервер обновляется. Повторите после запуска."),503
+            @app.teardown_request
+            def release_gate(_):
+                if g.pop("volmax_operation",False):self.operations.release()
             server=create_server(app,host="127.0.0.1",port=PORT,threads=4)
             app.extensions["recover_auto_mail"]()
             self.config.write_text(json.dumps({"origin":origin},ensure_ascii=False),encoding="utf8")
@@ -91,12 +103,26 @@ class MobileHost:
             threading.Thread(target=push,name="mobile-push",daemon=True).start()
             def mail_loop():
                 while True:
-                    try:app.extensions["process_auto_mail"]()
+                    try:
+                        with self.operations:
+                            if self.stopping:return
+                            app.extensions["process_auto_mail"]()
                     except Exception:self.error="Проверьте очередь автоматической отправки."
                     time.sleep(2)
             threading.Thread(target=mail_loop,name="automatic-mail",daemon=True).start()
             self.tunnel.ensure(origin)
             return self.status()
+
+    def quiesce(self):
+        if not self.operations.acquire(blocking=False):raise ValueError("Есть активная операция. Повторите после её завершения.")
+        try:
+            if self.db.exists():
+                with sqlite3.connect(self.db,timeout=3) as con:
+                    tables={r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                    if "mail_jobs" in tables and con.execute("SELECT 1 FROM mail_jobs WHERE state IN ('queued','sending') LIMIT 1").fetchone():
+                        raise ValueError("Есть реестры в очереди почты. Дождитесь окончания отправки.")
+            self.stopping=True
+        finally:self.operations.release()
 
     def retry_tunnel(self):
         if not self.running or not is_ngrok(self.origin):raise ValueError("Сначала настройте HTTPS-адрес ngrok")

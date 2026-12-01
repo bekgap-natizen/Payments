@@ -56,6 +56,11 @@ jobs:
           Copy-Item assets "$root/server/assets" -Recurse
           Copy-Item approval_server/README.md "$root/README.txt"
           Copy-Item mail_server/Payments.vbs "$root/Payments.vbs"
+          Copy-Item mail_server/Update-Payments.ps1,mail_server/Update-Payments.bat "$root"
+          "v0.7.0-unified-pilot.$env:GITHUB_RUN_NUMBER" | Set-Content "$root/VERSION.txt" -Encoding ascii
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root/Update-Payments.ps1" -SelfTest
+          if ($LASTEXITCODE -ne 0) { throw "Updater self-test failed" }
+          Compress-Archive -Path "$root/Update-Payments.ps1","$root/Update-Payments.bat" -DestinationPath release/VOLMAX-Payments-Updater.zip -Force
           Copy-Item mail_server/Create-Desktop-Shortcut.vbs "$root/Create-Desktop-Shortcut.vbs"
           Copy-Item approval_server/static/VOLMAX.ico "$root/VOLMAX.ico"
           Get-ChildItem "$root/server" -Recurse -Directory -Filter __pycache__ | Remove-Item -Force -Recurse
@@ -84,7 +89,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: unified-windows
-          path: release/VOLMAX-Server-Windows-Pilot.zip
+          path: |
+            release/VOLMAX-Server-Windows-Pilot.zip
+            release/VOLMAX-Payments-Updater.zip
   release:
     needs: [test, windows]
     runs-on: ubuntu-latest
@@ -99,5 +106,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v0.7.0-unified-pilot.$GITHUB_RUN_NUMBER"
-          sha256sum release/VOLMAX-Server-Windows-Pilot.zip > release/SHA256SUMS.txt
-          gh release create "$TAG" release/VOLMAX-Server-Windows-Pilot.zip release/SHA256SUMS.txt --target "$GITHUB_SHA" --title "ВОЛМАКС Платежи 0.7.0 — единый Windows-сервер (пилот)" --notes "Один запуск Payments.vbs, фоновый сервер, автоматическая почта после утверждения. Для теста с вымышленными данными. Требуется постоянный HTTPS-адрес с маршрутизацией на loopback:8780. Настройки почты и AppBox 0.6.13 сохраняются, рабочее место мобильного пилота отдельное. Реальные push и SMTP не подтверждены." --prerelease
+          sha256sum release/VOLMAX-Server-Windows-Pilot.zip release/VOLMAX-Payments-Updater.zip > release/SHA256SUMS.txt
+          gh release create "$TAG" release/VOLMAX-Server-Windows-Pilot.zip release/VOLMAX-Payments-Updater.zip release/SHA256SUMS.txt --target "$GITHUB_SHA" --title "ВОЛМАКС Платежи 0.7.0 — единый Windows-сервер (пилот)" --notes "Один запуск Payments.vbs, фоновый сервер, автоматическая почта после утверждения. Для теста с вымышленными данными. Требуется постоянный HTTPS-адрес с маршрутизацией на loopback:8780. Настройки почты и AppBox 0.6.13 сохраняются, рабочее место мобильного пилота отдельное. Реальные push и SMTP не подтверждены." --prerelease

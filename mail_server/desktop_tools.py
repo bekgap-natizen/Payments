@@ -107,3 +107,14 @@ def create_shortcut(root):
     try:
         subprocess.run([str(executable),"//B","//Nologo",str(script),"--silent"],check=True,timeout=15,creationflags=subprocess.CREATE_NO_WINDOW)
     except (OSError,subprocess.SubprocessError) as exc:raise ValueError("Не удалось создать ярлык на рабочем столе") from exc
+
+def launch_updater(root):
+    if os.name!="nt":raise ValueError("Обновление доступно только в Windows")
+    import tempfile
+    script=Path(root)/"Update-Payments.ps1"
+    if not script.is_file():raise ValueError("Файл обновления не найден")
+    temp=Path(tempfile.mkdtemp(prefix="VOLMAX-update-launch-"))
+    copy=temp/script.name
+    shutil.copyfile(script,copy)
+    executable=Path(os.environ.get("SystemRoot",r"C:\Windows"))/"System32"/"WindowsPowerShell"/"v1.0"/"powershell.exe"
+    subprocess.Popen([str(executable),"-NoProfile","-ExecutionPolicy","Bypass","-File",str(copy)],cwd=temp,creationflags=subprocess.CREATE_NEW_CONSOLE)

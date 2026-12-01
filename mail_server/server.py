@@ -299,6 +299,7 @@ class Service:
         self.pair_until=0
         self.pair_tries=0
         self.lock=threading.RLock()
+        self.updating=False
         if not self.session_tokens:self.new_pair_code()
         with db() as con: pass
     def credentials(self): return self.store.load()
@@ -476,6 +477,10 @@ def make_handler(service):
             self.send_header("X-Content-Type-Options","nosniff")
             self.end_headers();self.wfile.write(data)
         def do_POST(self):
+            with service.lock:
+                if service.updating:return self._json(503,{"error":"Сервер обновляется"})
+                return self._post()
+        def _post(self):
             if not self._host_ok(): return self._json(403,{"error":"Host denied"})
             external=self.path.startswith("/v1/")
             if external and not self._app_origin():return self._json(403,{"error":"Origin denied"})
@@ -505,6 +510,20 @@ def make_handler(service):
                     elif data.get("enabled") is True: register_protocol()
                     else: unregister_protocol()
                     return self._json(200,{"ok":True})
+                if self.path in ("/local/update/stop","/local/update/start"):
+                    if not secrets.compare_digest(self.headers.get("X-Setup-Token",""),SETUP_TOKEN):raise MailError("Недействительный запрос")
+                    if self.path.endswith("/start"):
+                        if mobile_host is None:raise MailError("Обновлятор недоступен")
+                        try:desktop_tools.launch_updater(Path(__file__).resolve().parent.parent)
+                        except (OSError,ValueError) as exc:raise MailError(str(exc))
+                        return self._json(200,{"ok":True})
+                    if mobile_host and mobile_host.host:
+                        try:mobile_host.host.quiesce()
+                        except (ValueError,sqlite3.Error) as exc:raise MailError(str(exc))
+                    service.updating=True
+                    self._json(200,{"ok":True})
+                    threading.Thread(target=self.server.shutdown,daemon=True).start()
+                    return
                 if self.path.startswith("/local/mobile/"):
                     if not secrets.compare_digest(self.headers.get("X-Setup-Token",""),SETUP_TOKEN):raise MailError("Недействительный запрос")
                     if mobile_host is None or mobile_host.host is None:raise MailError("Мобильный модуль не установлен")
@@ -537,10 +556,12 @@ def admin_html(service):
     startup=autostart_enabled()
     protocol=protocol_enabled()
     mobile_panel=mobile_host.panel() if mobile_host else ''
+    try:build=Path(__file__).resolve().parent.parent.joinpath("VERSION.txt").read_text(encoding="utf-8-sig").strip()
+    except OSError:build="dev"
     title='VOLMAX Server' if mobile_host and mobile_host.host else 'VOLMAX Mail Server'
     return """<!doctype html><html lang="ru"><meta charset="utf-8"><title>"""+title+"""</title>
 <style>body{font:15px Arial;background:#eef3f7;margin:0;padding:24px;color:#1e3449}main{max-width:480px;margin:auto;background:white;border-radius:16px;padding:28px;box-shadow:0 4px 22px #aaa5}label{display:block;margin:16px 0 6px}input,button{box-sizing:border-box;width:100%;padding:12px;font-size:15px;border:1px solid #ccd6e1;border-radius:8px}button{margin-top:15px;background:#066fa9;color:white;cursor:pointer}small{color:#597084}#msg{margin-top:15px;white-space:pre-line}</style>
-<main><h2>"""+title+"""</h2>"""+('<button id="desktop-shortcut">Создать ярлык на рабочем столе</button><small>ВОЛМАКС Платежи: один запуск рабочего места, сервера и ngrok.</small>' if mobile_host and mobile_host.host else '')+"""<p>Почта: <b>"""+escape(sender)+"""</b></p>
+<main><h2>"""+title+"""</h2><p>Версия: <b id="build-version">"""+escape(build)+"""</b></p>"""+('<button id="payments-update">Обновить Payments</button><small>Проверка новой сборки и резервное копирование.</small>' if Path(__file__).resolve().parent.parent.joinpath("Update-Payments.ps1").is_file() else '')+""""""+('<button id="desktop-shortcut">Создать ярлык на рабочем столе</button><small>ВОЛМАКС Платежи: один запуск рабочего места, сервера и ngrok.</small>' if mobile_host and mobile_host.host else '')+"""<p>Почта: <b>"""+escape(sender)+"""</b></p>
 <p>Постоянных привязок Payments: <b>"""+str(len(service.session_tokens))+"""</b></p>
 <p>Код подключения для AppBox: <strong>"""+(code or "не требуется")+"""</strong></p>
 <small>Код нужен один раз для каждого браузера. Действует 15 минут. После перезапуска сохранённая привязка работает автоматически, если браузер разрешает хранение.</small>
@@ -561,6 +582,7 @@ def admin_html(service):
 <button id="save">Проверить Яндекс и сохранить</button><button id="delete" style="background:#526776">Удалить сохранённый аккаунт</button>
 <div id="msg" role="status"></div><p><small>Пароль хранится в Диспетчере учётных данных Windows и не отправляется в AppBox. SMTP: smtp.yandex.ru:465.</small></p>"""+mobile_panel+"""</main>
 <script>const token="""+json.dumps(SETUP_TOKEN)+""";async function call(path,data){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Setup-Token':token},body:JSON.stringify(data)});const j=await r.json();if(!r.ok)throw Error(j.error);return j}
+const updater=document.getElementById('payments-update');if(updater)updater.onclick=async()=>{try{await call('/local/update/start',{});document.getElementById('msg').textContent='Открыто окно обновления Windows.'}catch(e){document.getElementById('msg').textContent=e.message}};
 const shortcut=document.getElementById('desktop-shortcut');if(shortcut)shortcut.onclick=async()=>{try{await call('/local/mobile/shortcut',{});document.getElementById('msg').textContent='Ярлык «ВОЛМАКС Платежи» создан на рабочем столе.'}catch(e){document.getElementById('msg').textContent=e.message}};
 document.getElementById('save').onclick=async()=>{const out=document.getElementById('msg');out.textContent='Проверяем...';try{await call('/local/configure',{email:document.getElementById('email').value,password:document.getElementById('password').value});out.textContent='Подключение проверено. Данные сохранены. Обновите страницу.';document.getElementById('password').value=''}catch(e){out.textContent=e.message}};
 const compatible="""+json.dumps(service.allow_opaque)+""";
