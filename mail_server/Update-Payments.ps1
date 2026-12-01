@@ -142,7 +142,9 @@ try {
         if (!(Test-Path -LiteralPath $versionFile)) { throw 'Неизвестная установка в PaymentsApp. Ничего не перезаписано.' }
         $installed=(Get-Content -LiteralPath $versionFile -Raw).Trim()
         if ((Get-BuildNumber $installed) -ge (Get-BuildNumber $tag)) {
-            Write-Host "Установлена актуальная версия: $installed. Изменений нет." -ForegroundColor Green
+            & cscript.exe //Nologo (Join-Path $root 'Create-Desktop-Shortcut.vbs') --silent
+            if ($LASTEXITCODE -ne 0) { throw 'Не удалось восстановить ярлык Payments.' }
+            Write-Host "Установлена актуальная версия: $installed. Ярлык обновлён." -ForegroundColor Green
             Write-Host "Рабочая папка: $root"
             return
         }

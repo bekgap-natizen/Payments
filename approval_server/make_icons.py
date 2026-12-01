@@ -1,6 +1,6 @@
 from pathlib import Path
 import sys
-from PIL import Image
+from PIL import Image, ImageDraw
 if __name__=="__main__":
     source=Image.open(sys.argv[1]).convert("RGBA")
     dest=Path(__file__).resolve().parent/"static"
@@ -10,5 +10,24 @@ if __name__=="__main__":
         tile.alpha_composite(mark,((size-mark.width)//2,(size-mark.height)//2))
         tile.convert("RGB").save(dest/filename)
 
-    # Multi-resolution Windows shortcut icon, generated from the same unmodified mark.
-    Image.open(dest/"icon-512.png").save(dest/"VOLMAX.ico",sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])
+    # Windows shortcut: rounded white tile, transparent corners, original mark.
+    # Supersampling keeps the rounded silhouette smooth at small icon sizes.
+    tile = Image.open(dest/"icon-512.png").convert("RGBA")
+    size = tile.width
+    scale = 4
+    mask = Image.new("L", (size * scale, size * scale), 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        (0, 0, size * scale - 1, size * scale - 1),
+        radius=round(size * scale * .22), fill=255,
+    )
+    tile.putalpha(mask.resize(tile.size, Image.Resampling.LANCZOS))
+    sizes = [(n, n) for n in (16, 24, 32, 48, 64, 128, 256)]
+    icon_path = dest/"VOLMAX.ico"
+    tile.save(icon_path, sizes=sizes)
+    # Fail the package build if any Windows icon frame loses transparency.
+    with Image.open(icon_path) as ico:
+        assert ico.ico.sizes() == set(sizes)
+        for dimensions in sizes:
+            frame = ico.ico.getimage(dimensions).convert("RGBA")
+            assert frame.getpixel((0, 0))[3] == 0
+            assert frame.getpixel((dimensions[0]//2, dimensions[1]//2))[3] == 255
