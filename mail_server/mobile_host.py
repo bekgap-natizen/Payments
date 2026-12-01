@@ -3,6 +3,7 @@ Only the separate approval listener on 127.0.0.1:8780 may be proxied over HTTPS.
 Local setup and invitation creation never run on that listener.
 """
 import base64
+from contextlib import closing
 import datetime as dt
 import hashlib
 import io
@@ -117,7 +118,7 @@ class MobileHost:
         if not self.operations.acquire(blocking=False):raise ValueError("Есть активная операция. Повторите после её завершения.")
         try:
             if self.db.exists():
-                with sqlite3.connect(self.db,timeout=3) as con:
+                with closing(sqlite3.connect(self.db,timeout=3)) as con:
                     tables={r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                     if "mail_jobs" in tables and con.execute("SELECT 1 FROM mail_jobs WHERE state IN ('queued','sending') LIMIT 1").fetchone():
                         raise ValueError("Есть реестры в очереди почты. Дождитесь окончания отправки.")
