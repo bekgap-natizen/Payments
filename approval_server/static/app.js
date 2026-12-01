@@ -87,7 +87,8 @@ async function pushSetup(){
  const reg=await navigator.serviceWorker.ready;let sub=await reg.pushManager.getSubscription();
  if(!sub){const s=me.vapidPublicKey.replace(/-/g,'+').replace(/_/g,'/');const key=Uint8Array.from(atob(s.padEnd(Math.ceil(s.length/4)*4,'=')),c=>c.charCodeAt(0));sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});}
  const showSummary=window.confirm('Показывать организации, поставщиков и суммы в push на экране блокировки? Нажмите «Отмена» для уведомлений без финансовых данных.');
- await api('/api/subscriptions',{...sub.toJSON(),showSummary});notice('Уведомления подключены на этом устройстве.');
+ const showReturnReason=window.confirm('Показывать причину возврата реестра в PUSH, в том числе на экране блокировки? Комментарий может содержать финансовые данные. Нажмите «Отмена», чтобы читать причину только в приложении.');
+  await api('/api/subscriptions',{...sub.toJSON(),showSummary,showReturnReason});notice('Уведомления подключены на этом устройстве.');
 }
 const MAIL='http://127.0.0.1:8765';
 async function localMail(path,body,token=''){

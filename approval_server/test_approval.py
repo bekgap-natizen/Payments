@@ -42,6 +42,40 @@ class ApprovalTest(unittest.TestCase):
         self.assertEqual(self.post("director",f"/api/registers/{id_}/decision",{"action":"approve","version":1}).status_code,409)
         self.assertEqual(self.post("bookkeeper",f"/api/registers/{id_}/decision",{"action":"approve","version":1}).status_code,409)
         self.assertEqual(self.get("bookkeeper",f"/api/registers/{id_}/excel").status_code,200)
+    def test_return_push_reason_and_privacy(self):
+        from push_worker import return_notification_body
+        import json
+        note="Скорректировать сумму поставщику."
+        self.app.config["AUTO_MAIL"]=True
+        for i,(user,summary,reason) in enumerate((("bookkeeper",False,True),("bookkeeper",False,False),("director",True,True))):
+            self.assertEqual(self.post(user,"/api/subscriptions",{"endpoint":"https://fcm.googleapis.com/fcm/send/return-"+str(i),"keys":{"p256dh":"a"*87,"auth":"b"*22},"showSummary":summary,"showReturnReason":reason}).status_code,200)
+        id_=self.submit()
+        url=f"/api/registers/{id_}/decision"
+        self.assertEqual(self.post("director",url,{"action":"return","version":1,"note":"  "}).status_code,400)
+        self.assertEqual(self.post("director",url,{"action":"return","version":1,"note":note}).status_code,200)
+        self.assertEqual(self.post("director",url,{"action":"return","version":1,"note":note}).status_code,409)
+        with sqlite3.connect(self.path) as con:
+            con.row_factory=sqlite3.Row
+            rows=con.execute("""SELECT s.data,e.event,e.actor,e.note,r.date,r.payload FROM outbox o
+                JOIN events e ON e.id=o.event_id JOIN subscriptions s ON s.endpoint=o.subscription
+                JOIN registers r ON r.id=e.register_id WHERE e.event='returned' ORDER BY o.id""").fetchall()
+            self.assertEqual(len(rows),3)
+            self.assertEqual(con.execute("SELECT count(*) FROM mail_jobs").fetchone()[0],0)
+        for row in rows:
+            pref=json.loads(row["data"])
+            body=return_notification_body(row,pref["showReturnReason"])
+            self.assertIn("15.01.2026",body)
+            self.assertIn("director",body)
+            self.assertEqual(note in body,pref["showReturnReason"])
+            self.assertNotIn("Example Vendor",body)
+        old=self.get("bookkeeper",f"/api/registers/{id_}").json
+        self.assertEqual(old["events"][-1]["note"],note)
+        new=self.submit(100000)
+        self.assertNotEqual(id_,new)
+        long_row=dict(rows[0]);long_row["note"]="А"*2000
+        self.assertLessEqual(len(return_notification_body(long_row,True)),300)
+        self.assertIn("Подробнее",return_notification_body(long_row,True))
+
     def test_return_revision_and_history(self):
         id_=self.submit()
         self.assertEqual(self.post("bookkeeper","/api/registers",self.payload()).status_code,409)

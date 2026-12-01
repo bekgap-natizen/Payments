@@ -431,7 +431,7 @@ def create_app(config=None):
         if u.scheme!="https" or u.username or u.password or port not in (None,443) or not (host in ("fcm.googleapis.com","updates.push.services.mozilla.com","web.push.apple.com") or host.endswith(".push.apple.com")):fail("Неизвестный сервис push")
         for k in ("p256dh","auth"):
             if not isinstance(keys.get(k),str) or not re.fullmatch(r"[A-Za-z0-9_-]{16,200}",keys[k]):fail("Неверный ключ подписки")
-        with tx() as con:con.execute("INSERT INTO subscriptions VALUES(?,?,?) ON CONFLICT(endpoint) DO UPDATE SET user_id=excluded.user_id,data=excluded.data",(endpoint,g.user["id"],json.dumps({"endpoint":endpoint,"keys":keys,"showSummary":raw.get("showSummary") is True})))
+        with tx() as con:con.execute("INSERT INTO subscriptions VALUES(?,?,?) ON CONFLICT(endpoint) DO UPDATE SET user_id=excluded.user_id,data=excluded.data",(endpoint,g.user["id"],json.dumps({"endpoint":endpoint,"keys":keys,"showSummary":raw.get("showSummary") is True,"showReturnReason":raw.get("showReturnReason",raw.get("showSummary")) is True})))
         return jsonify(ok=True)
     @app.post("/api/unsubscribe")
     @authenticated()
