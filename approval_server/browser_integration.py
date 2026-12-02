@@ -62,11 +62,37 @@ def run():
                 commercial.get_by_role("button",name="Согласование").click()
                 expect(commercial.locator(".total-head .badge")).to_have_count(2)
                 expect(commercial.locator(".total-head .badge").first).to_have_text("На согласовании")
+                # A return and resubmission creates a NEW registry ID, not just a version bump.
+                director.get_by_role("button",name="Согласование").click()
+                old_id=director.evaluate("current.id")
+                director.get_by_role("button",name="На доработку").click()
+                director.locator("#decision-note").fill("Test revision")
+                director.get_by_role("button",name="Вернуть на доработку").click()
+                expect(commercial.locator(".total-head .badge").first).to_have_text("На доработке",timeout=12000)
+                new_id=pc.evaluate("""async oldId=>{
+                    const me=await (await fetch('/api/me')).json();
+                    const r=await (await fetch('/api/registers/'+oldId)).json();
+                    const p=r.payload;
+                    p.rows[0].documents[0].cents-=100000;
+                    p.rows[0].cents-=100000;p.totalCents-=100000;
+                    const res=await fetch('/api/registers',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':me.csrf},body:JSON.stringify(p)});
+                    if(!res.ok)throw Error(await res.text());return (await res.json()).id;
+                }""",old_id)
+                assert new_id!=old_id
+                # Simulate return to a suspended home-screen app, without a page reload.
+                commercial.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                expect(commercial.locator(".total-head .badge").first).to_have_text("На согласовании",timeout=12000)
+                commercial.wait_for_function("id=>current?.id===id",arg=new_id)
+                assert commercial.evaluate("current.payload.totalCents")==249900000
+                # A stale push deep link must resolve to the latest revision of that date.
+                director.goto(origin+"/?register="+str(old_id))
+                director.wait_for_function("id=>current?.id===id",arg=new_id)
+                expect(director.locator(".total-head .badge").first).to_have_text("На согласовании")
                 commercial.get_by_role("button",name="Утвердить реестр").click()
                 expect(commercial.locator(".total-head .badge").last).to_have_text("Утверждено")
                 assert app.extensions["process_auto_mail"]()
                 assert not app.extensions["process_auto_mail"]()
-                assert len(mail.calls)==1 and mail.calls[0]["totalCents"]==250000000
+                assert len(mail.calls)==1 and mail.calls[0]["totalCents"]==249900000
                 expect(pc.get_by_text("Письмо отправлено (SMTP принял)",exact=True).first).to_be_visible(timeout=12000)
                 expect(pc.get_by_role("button",name="Отправить по почте")).to_have_count(0)
                 commercial.get_by_role("button",name="Обзор").click()
@@ -75,8 +101,8 @@ def run():
                 expect(director.get_by_role("button",name="Утвердить реестр")).to_have_count(0)
                 expect(director.locator(".total-head .badge").first).to_have_text("Утверждено")
                 director.get_by_role("button",name="История").click()
-                expect(director.locator(".record")).to_have_count(1)
-                expect(director.locator(".record")).to_contain_text("Утвердил: commercial")
+                expect(director.locator(".record")).to_have_count(2)
+                expect(director.locator(".record").first).to_contain_text("Утвердил: commercial")
                 browser.close()
         finally:server.shutdown();server.server_close()
     print("PASS mobile browser: desktop 0.6.13 submission, overview, both directors, approval badges, history, automatic email and PC refresh")

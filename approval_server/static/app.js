@@ -5,18 +5,23 @@ const rub=n=>new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',maxi
 const fmt=d=>d?d.slice(0,10).split('-').reverse().join('.'):'—';
 const labels={pending:'На согласовании',returned:'На доработке',approved:'Утверждено',sending:'Отправляется',sent:'Письмо отправлено',uncertain:'Проверить отправку',submitted:'На согласовании'};
 let me=null,mode='overview',current=null,busy=false,timer,query={from:'',to:'',org:'',supplier:''};
+let rendered='',refreshPending=false,notificationId=0,notificationDate='',refreshFailed=false;
 const invite=new URLSearchParams(location.hash.slice(1)).get('pair')||'';if(invite)history.replaceState(null,'',location.pathname+location.search);
 const notice=message=>{ $('notice').textContent=message;clearTimeout(timer);timer=setTimeout(()=>$('notice').textContent='',7000); };
 async function api(path,body){
- const res=await fetch(path,{credentials:'same-origin',cache:'no-store',...(body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':me?.csrf||''},body:JSON.stringify(body)})});
- const data=await res.json().catch(()=>({error:'Ошибка сервера'}));if(!res.ok){if(res.status===401&&me){me=null;loginView()}throw Error(data.error||'Ошибка запроса');}return data;
+ const controller=body===undefined?new AbortController():null;
+ const timeout=controller?setTimeout(()=>controller.abort(),10000):null;
+ let res,data;
+ try{res=await fetch(path,{credentials:'same-origin',cache:'no-store',...(controller?{signal:controller.signal}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':me?.csrf||''},body:JSON.stringify(body)})});
+ data=await res.json().catch(()=>({error:'Ошибка сервера'}));}finally{clearTimeout(timeout)}
+if(!res.ok){if(res.status===401&&me){me=null;loginView()}throw Error(data.error||'Ошибка запроса');}return data;
 }
 function badge(s){return '<span class="badge '+e(s)+'">'+e(labels[s]||s)+'</span>';}
 function loginView(){
- $('logout').hidden=true;$('main').innerHTML='<h1>Согласование платежей</h1><div class="card"><h2>Войти</h2><form id="login"><label for="login-name">Логин</label><input id="login-name" autocomplete="username" required><label for="login-password">Пароль</label><input id="login-password" type="password" autocomplete="current-password" required><p><button class="primary" type="submit">Войти</button></p></form></div><div class="card"><h2>Подключить устройство</h2><form id="pair"><label for="pair-code">Одноразовый код из VOLMAX Server</label><input id="pair-code" value="'+e(invite)+'" autocomplete="off" required><p><button class="primary" type="submit">Подключить</button></p></form><small>На iPhone сначала добавьте приложение на экран «Домой». Если установленное приложение не сохранило вход, создайте новый код подключения.</small></div><p class="muted">Доступ только сотрудникам. Реестры не сохраняются в кэше телефона.</p>';
+ rendered='';current=null;$('logout').hidden=true;$('main').innerHTML='<h1>Согласование платежей</h1><div class="card"><h2>Войти</h2><form id="login"><label for="login-name">Логин</label><input id="login-name" autocomplete="username" required><label for="login-password">Пароль</label><input id="login-password" type="password" autocomplete="current-password" required><p><button class="primary" type="submit">Войти</button></p></form></div><div class="card"><h2>Подключить устройство</h2><form id="pair"><label for="pair-code">Одноразовый код из VOLMAX Server</label><input id="pair-code" value="'+e(invite)+'" autocomplete="off" required><p><button class="primary" type="submit">Подключить</button></p></form><small>На iPhone сначала добавьте приложение на экран «Домой». Если установленное приложение не сохранило вход, создайте новый код подключения.</small></div><p class="muted">Доступ только сотрудникам. Реестры не сохраняются в кэше телефона.</p>';
 }
 async function init(){
- try{me=await api('/api/me');$('logout').hidden=false;if(new URLSearchParams(location.search).get('desktop')==='1'){location.replace('/desktop/');return;}const id=Number(new URLSearchParams(location.search).get('register'));if(Number.isSafeInteger(id)&&id>0){mode='today';await show(id);}else await list();}
+ try{me=await api('/api/me');$('logout').hidden=false;if(new URLSearchParams(location.search).get('desktop')==='1'){location.replace('/desktop/');return;}const id=Number(new URLSearchParams(location.search).get('register'));if(Number.isSafeInteger(id)&&id>0){await openNotification(id);}else await list();}
  catch(err){if(!me)loginView();else notice(err.message);}
  if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 }
@@ -38,21 +43,36 @@ function overview(r){
  h+=due.length?due.map(x=>'<div class="line"><div><b>'+e(x.supplier)+'</b><small>'+e(x.org)+'</small></div><b>'+rub(x.dueCents)+'</b></div>').join(''):'<p class="muted">Нет данных о сроках.</p>';
  return h+'</div><button class="primary wide" data-mode="today">Перейти к согласованию →</button>';
 }
-async function list(){
- if(!me)return;current=null;
+function paint(html,automatic=false){
+ if(automatic&&rendered===html)return;
+ const root=$('main'),expanded=automatic?[...root.querySelectorAll('details')].map(x=>x.open):[];
+ root.innerHTML=html;rendered=html;
+ if(automatic)root.querySelectorAll('details').forEach((x,i)=>{if(expanded[i])x.open=true});
+}
+async function list(automatic=false){
+ if(!me)return;
+ const previous=current;
  const params=new URLSearchParams(mode==='history'?Object.fromEntries(Object.entries(query).filter(([,v])=>v)):{});
  const result=await api('/api/registers?'+params);const rows=result.registers;
- if(mode==='overview'){$('main').innerHTML=renderTop()+overview(rows[0]);return;}
- if(mode==='today'&&rows.length){await show(rows.find(r=>r.status==='pending')?.id||rows[0].id);return;}
+ if(mode==='overview'){current=null;paint(renderTop()+overview(rows[0]),automatic);return;}
+ if(mode==='today'&&rows.length){
+  const dated=notificationDate?rows.filter(r=>r.date===notificationDate):[];
+  await show((dated[0]||rows.find(r=>r.status==='pending')||rows[0]).id,automatic);return;
+ }
+ current=null;
  let content=renderTop();
  if(mode==='today')content+='<h1>Платежи на дату</h1>';
  else content+='<h1>История платежей</h1><form id="filters" class="card"><div class="grid"><div><label>С даты</label><input name="from" type="date" value="'+e(query.from)+'"></div><div><label>По дату</label><input name="to" type="date" value="'+e(query.to)+'"></div><div><label>Организация</label><input name="org" value="'+e(query.org)+'" placeholder="Все организации"></div><div><label>Поставщик</label><input name="supplier" value="'+e(query.supplier)+'" placeholder="Все поставщики"></div></div><p><button class="primary wide" type="submit">Найти</button></p></form><div class="card kpi"><div class="label">Утверждено за период</div><div class="value">'+rub(result.matchingCents)+'</div></div>';
  if(!rows.length)content+='<div class="card"><p>Нет реестров за выбранный период.</p></div>';
  else for(const r of rows)content+='<button class="record" data-register="'+r.id+'"><div class="line"><span>'+fmt(r.date)+' · версия '+r.revision+'</span>'+badge(r.status)+'</div><div class="total">'+rub(r.matchingCents)+'</div><small>'+r.payload.rows.length+' поставщиков'+(r.approvedBy?' · Утвердил: '+e(r.approvedBy):'')+'</small></button>';
- $('main').innerHTML=content;
+ paint(content,automatic);
 }
-async function show(id){
- const r=await api('/api/registers/'+id);current=r;
+async function show(id,automatic=false){
+ const r=await api('/api/registers/'+id);
+ // Keep an active comment only for the exact same immutable revision and version.
+ if(automatic&&current&&JSON.stringify(current)===JSON.stringify(r))return;
+ const interrupted=automatic&&$('return-form')&&!$('return-form').hidden;
+ current=r;
  const status=approvedStatuses.includes(r.status)?'approved':r.status;
  const total=label=>'<div class="card kpi"><div class="line total-head"><span class="label">'+label+'</span>'+badge(status)+'</div><div class="total">'+rub(r.payload.totalCents)+'</div></div>';
  let html=renderTop()+'<h1>Платежи на дату</h1><small>'+fmt(r.date)+' · Версия '+r.revision+' · '+e(me.id)+'</small>'+total('Всего к оплате');
@@ -72,7 +92,14 @@ async function show(id){
   html+='</div>';
  }
  html+='<div class="card"><h2>История действий</h2>'+r.events.map(x=>'<div class="line"><span>'+e(labels[x.event]||x.event)+'<small>'+e(x.actor)+' · '+e(new Date(x.created).toLocaleString('ru-RU'))+'</small>'+(x.note?'<p>'+e(x.note)+'</p>':'')+'</span></div>').join('')+'</div>';
- $('main').innerHTML=html;
+ paint(html);
+ if(interrupted)notice('Реестр изменился. Проверьте новую версию перед решением; прежний комментарий не отправлен.');
+}
+async function openNotification(id){
+ const target=await api('/api/registers/'+id);
+ mode='today';notificationDate=target.date;
+ const latest=await api('/api/registers?'+new URLSearchParams({from:target.date,to:target.date}));
+ await show(latest.registers[0]?.id||id);
 }
 async function decide(action){
  const r=current;if(!r)return;const note=$('decision-note')?.value.trim()||'';
@@ -132,7 +159,7 @@ document.addEventListener('submit',async ev=>{
  try{if(ev.target.id==='login'){me=await api('/api/login',{login:$('login-name').value,password:$('login-password').value});await init();}
  else if(ev.target.id==='pair'){me=await api('/api/pair',{code:$('pair-code').value.trim()});await init();}
  else if(ev.target.id==='filters'){query=Object.fromEntries(new FormData(ev.target));await list();}}
- catch(err){notice(err.message)}finally{busy=false}
+ catch(err){notice(err.message)}finally{busy=false;void drainRefresh()}
 });
 document.addEventListener('click',async ev=>{
  const b=ev.target.closest('button');if(!b||busy)return;const action=b.dataset.action;
@@ -143,7 +170,7 @@ document.addEventListener('click',async ev=>{
   try{const reg=await navigator.serviceWorker.getRegistration();const sub=await reg?.pushManager.getSubscription();if(sub){await api('/api/unsubscribe',{endpoint:sub.endpoint});await sub.unsubscribe();}}catch(_){}
   await api('/api/logout',{});me=null;loginView();return;
  }
- if(b.dataset.mode){mode=b.dataset.mode;await list();window.scrollTo(0,0);}
+ if(b.dataset.mode){notificationDate='';mode=b.dataset.mode;await list();window.scrollTo(0,0);}
  else if(b.dataset.register){await show(Number(b.dataset.register));window.scrollTo(0,0);}
  else if(action==='back'||action==='refresh')await list();
  else if(action==='reload')await show(current.id);
@@ -153,14 +180,38 @@ document.addEventListener('click',async ev=>{
  else if(action==='approve'||action==='return')await decide(action);
  else if(action==='send')await sendMail();
  else if(action==='resolve_sent'||action==='resolve_retry'){if(window.confirm('Вы проверили папку «Отправленные» и подтверждаете действие?')){await api('/api/registers/'+current.id+'/send',{action,version:current.version});await show(current.id);}}
- }catch(err){notice(err.message)}finally{busy=false;b.disabled=false}
+ }catch(err){notice(err.message)}finally{busy=false;b.disabled=false;void drainRefresh()}
 });
-// Refresh the open registry on the operator's PC without overwriting an active return comment.
-setInterval(async()=>{
- if(!me||!current||busy||document.getElementById('return-form')&&!document.getElementById('return-form').hidden)return;
- const id=current.id,version=current.version;
- try{const r=await api('/api/registers/'+id);if(!busy&&current?.id===id&&current.version===version&&r.version!==version){
-  await show(id);notice(r.status==='sent'?'Письмо отправлено (SMTP принял)':r.status==='returned'?'Возвращено на доработку':r.status==='uncertain'?'Проверьте отправку в Яндексе':'Реестр утверждён');
- }}catch(_){}
-},3000);
-init();
+// Refresh the current view from the server, including NEW register IDs after resubmission.
+function requestRefresh(id=0){
+ if(Number.isSafeInteger(id)&&id>0)notificationId=id;
+ refreshPending=true;void drainRefresh();
+}
+async function drainRefresh(){
+ if(busy||!me||document.visibilityState==='hidden'||!refreshPending)return;
+ const filter=$('filters');
+ if(!notificationId&&mode==='history'&&!current&&filter?.contains(document.activeElement))return;
+ busy=true;refreshPending=false;
+ const id=notificationId;notificationId=0;
+ try{
+  if(id)await openNotification(id);
+  else if(mode==='history'&&current)await show(current.id,true);
+  else await list(true);
+  if(refreshFailed){refreshFailed=false;document.querySelectorAll('[data-action="approve"],[data-action="return"]').forEach(b=>b.disabled=false);}
+ }catch(err){
+  if(me){refreshFailed=true;document.querySelectorAll('[data-action="approve"],[data-action="return"]').forEach(b=>b.disabled=true);notice('Не удалось обновить данные. Проверьте подключение и повторите обновление.');}
+  // Preserve a clicked notification for the next polling attempt.
+  if(id&&!notificationId)notificationId=id;
+ }finally{busy=false;if(refreshPending)queueMicrotask(drainRefresh)}
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')requestRefresh()});
+window.addEventListener('pageshow',()=>requestRefresh());
+window.addEventListener('focus',()=>requestRefresh());
+if('serviceWorker'in navigator)navigator.serviceWorker.addEventListener('message',ev=>{
+ const m=ev.data;
+ if(m?.type==='payments-refresh')requestRefresh();
+ if(m?.type==='payments-open-register')requestRefresh(Number(m.id)||0);
+});
+setInterval(()=>{if(!busy&&me&&document.visibilityState!=='hidden')requestRefresh()},3000);
+busy=true;
+init().finally(()=>{busy=false;void drainRefresh()});
