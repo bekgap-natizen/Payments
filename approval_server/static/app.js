@@ -51,7 +51,6 @@ function paint(html,automatic=false){
 }
 async function list(automatic=false){
  if(!me)return;
- const previous=current;
  const params=new URLSearchParams(mode==='history'?Object.fromEntries(Object.entries(query).filter(([,v])=>v)):{});
  const result=await api('/api/registers?'+params);const rows=result.registers;
  if(mode==='overview'){current=null;paint(renderTop()+overview(rows[0]),automatic);return;}

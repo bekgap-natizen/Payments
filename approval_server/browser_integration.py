@@ -64,6 +64,7 @@ def run():
                 expect(commercial.locator(".total-head .badge").first).to_have_text("На согласовании")
                 # A return and resubmission creates a NEW registry ID, not just a version bump.
                 director.get_by_role("button",name="Согласование").click()
+                director.wait_for_function("current?.id>0")
                 old_id=director.evaluate("current.id")
                 director.get_by_role("button",name="На доработку").click()
                 director.locator("#decision-note").fill("Test revision")

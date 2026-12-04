@@ -8,6 +8,7 @@ document.addEventListener('click',async e=>{
  const review=e.target.closest('[data-reconcile-vendor]');if(review){navigate('reconcile',review.dataset.reconcileVendor);return;}
  const nav=e.target.closest('[data-page]');if(nav){navigate(nav.dataset.page);return;}
  const open=e.target.closest('[data-open-vendor]');if(open){const k=open.dataset.openVendor;state.openVendors.add(k);navigate('payments');return;}
+ const replace=e.target.closest('[data-replace-snapshot]');if(replace){if(importBusy)return;state.importDate=replace.dataset.replaceSnapshot;const day=$('report-date');if(day)day.value=state.importDate;$('excel-file')?.click();return;}
  const load=e.target.closest('[data-load]');if(load){state.date=load.dataset.load;saveLocal('selected-date',state.date);await refreshSnapshots();navigate('payments');return;}
  if(e.target.closest('#export-payments'))return exportXlsx();
  if(e.target.closest('#send-payments-mail'))return sendPaymentMail();
