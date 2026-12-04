@@ -5,7 +5,7 @@ const rub=n=>new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',maxi
 const fmt=d=>d?d.slice(0,10).split('-').reverse().join('.'):'—';
 const labels={pending:'На согласовании',returned:'На доработке',approved:'Утверждено',sending:'Отправляется',sent:'Письмо отправлено',uncertain:'Проверить отправку',submitted:'На согласовании'};
 let me=null,mode='overview',current=null,busy=false,timer,query={from:'',to:'',org:'',supplier:''};
-let rendered='',refreshPending=false,notificationId=0,notificationDate='',refreshFailed=false,refreshWait=null;
+let rendered='',refreshPending=false,notificationId=0,notificationDate='',refreshFailed=false,refreshWait=null,latestDate='',olderPending=[];
 const invite=new URLSearchParams(location.hash.slice(1)).get('pair')||'';if(invite)history.replaceState(null,'',location.pathname+location.search);
 const notice=message=>{ $('notice').textContent=message;clearTimeout(timer);timer=setTimeout(()=>$('notice').textContent='',7000); };
 async function api(path,body){
@@ -53,10 +53,14 @@ async function list(automatic=false){
  if(!me)return;
  const params=new URLSearchParams(mode==='history'?Object.fromEntries(Object.entries(query).filter(([,v])=>v)):{});
  const result=await api('/api/registers?'+params);const rows=result.registers;
- if(mode==='overview'){current=null;paint(renderTop()+overview(rows[0]),automatic);return;}
+ if(mode!=='history'){
+  latestDate=rows[0]?.date||'';
+  olderPending=rows.filter(r=>r.status==='pending'&&r.date<latestDate);
+ }
+ if(mode==='overview'){current=null;paint(renderTop()+overview(rows[0])+olderPendingNotice(),automatic);return;}
  if(mode==='today'&&rows.length){
   const dated=notificationDate?rows.filter(r=>r.date===notificationDate):[];
-  await show((dated[0]||rows.find(r=>r.status==='pending')||rows[0]).id,automatic);return;
+  await show((dated[0]||rows[0]).id,automatic);return;
  }
  current=null;
  let content=renderTop();
@@ -66,15 +70,20 @@ async function list(automatic=false){
  else for(const r of rows)content+='<button class="record" data-register="'+r.id+'"><div class="line"><span>'+fmt(r.date)+' · версия '+r.revision+'</span>'+badge(r.status)+'</div><div class="total">'+rub(r.matchingCents)+'</div><small>'+r.payload.rows.length+' поставщиков'+(r.approvedBy?' · Утвердил: '+e(r.approvedBy):'')+'</small></button>';
  paint(content,automatic);
 }
+function olderPendingNotice(){return olderPending.length?'<div class="card"><b>Есть незавершённые реестры за предыдущие даты</b><p>'+olderPending.map(r=>fmt(r.date)+' · '+rub(r.payload.totalCents)).join(';<br>')+'</p><button data-mode="history">Посмотреть историю</button></div>':'';}
 async function show(id,automatic=false){
  const r=await api('/api/registers/'+id);
  // Keep an active comment only for the exact same immutable revision and version.
- if(automatic&&current&&JSON.stringify(current)===JSON.stringify(r))return;
+ const viewContext=JSON.stringify([latestDate,olderPending.map(x=>[x.id,x.version,x.status])]);
+ if(automatic&&current&&JSON.stringify(current)===JSON.stringify(r)&&show.viewContext===viewContext)return;
+ show.viewContext=viewContext;
  const interrupted=automatic&&$('return-form')&&!$('return-form').hidden;
  current=r;
  const status=approvedStatuses.includes(r.status)?'approved':r.status;
  const total=label=>'<div class="card kpi"><div class="line total-head"><span class="label">'+label+'</span>'+badge(status)+'</div><div class="total">'+rub(r.payload.totalCents)+'</div></div>';
  let html=renderTop()+'<h1 data-current-register="'+e(r.id)+'" data-current-total="'+e(r.payload.totalCents)+'">Платежи на дату</h1><small>'+fmt(r.date)+' · Версия '+r.revision+' · '+e(me.id)+'</small>'+total('Всего к оплате');
+ if(latestDate&&r.date<latestDate)html+='<div class="card"><b>Реестр за предыдущую дату: '+fmt(r.date)+'</b><p>Последний срез: '+fmt(latestDate)+'. Перед решением проверьте актуальность этого реестра.</p><button data-mode="today">К последнему реестру</button></div>';
+ else if(mode==='today')html+=olderPendingNotice();
  for(const [org,rows] of groupsOf(r.payload.rows)){
    html+='<h2>'+e(org)+'</h2>';
    for(const row of rows)html+='<div class="supplier-row"><span>'+e(row.supplier)+'</span><b>'+rub(row.cents)+'</b></div>';
@@ -97,8 +106,11 @@ async function show(id,automatic=false){
 async function openNotification(id){
  const target=await api('/api/registers/'+id);
  mode='today';notificationDate=target.date;
- const latest=await api('/api/registers?'+new URLSearchParams({from:target.date,to:target.date}));
- await show(latest.registers[0]?.id||id);
+ const latest=await api('/api/registers?');
+ latestDate=latest.registers[0]?.date||'';
+ olderPending=latest.registers.filter(r=>r.status==='pending'&&r.date<latestDate);
+ const dated=latest.registers.filter(r=>r.date===target.date);
+ await show(dated[0]?.id||id);
 }
 async function decide(action){
  const r=current;if(!r)return;const note=$('decision-note')?.value.trim()||'';

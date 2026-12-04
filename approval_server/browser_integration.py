@@ -104,6 +104,25 @@ def run():
                 director.get_by_role("button",name="История").click()
                 expect(director.locator(".record")).to_have_count(2)
                 expect(director.locator(".record").first).to_contain_text("Утвердил: commercial")
+                # Older pending drafts must never displace the latest date in the default view.
+                older_id=pc.evaluate("""async id=>{
+                    const me=await (await fetch('/api/me')).json();
+                    const r=await (await fetch('/api/registers/'+id)).json();
+                    const payload={...r.payload,date:'2026-01-19'};
+                    const res=await fetch('/api/registers',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':me.csrf},body:JSON.stringify(payload)});
+                    if(!res.ok)throw Error(await res.text());return (await res.json()).id;
+                }""",new_id)
+                director.get_by_role("button",name="Обзор").click()
+                expect(director.locator(".kpis .badge")).to_have_text("Утверждено")
+                expect(director.get_by_text("Есть незавершённые реестры за предыдущие даты")).to_be_visible()
+                director.get_by_role("button",name="Согласование").click()
+                expect(director.locator("h1[data-current-register]")).to_have_attribute("data-current-register",str(new_id))
+                expect(director.get_by_role("button",name="Утвердить реестр")).to_have_count(0)
+                director.goto(origin+"/?register="+str(older_id))
+                expect(director.locator("h1[data-current-register]")).to_have_attribute("data-current-register",str(older_id))
+                expect(director.get_by_text("Реестр за предыдущую дату: 19.01.2026")).to_be_visible()
+                director.get_by_role("button",name="К последнему реестру").click()
+                expect(director.locator("h1[data-current-register]")).to_have_attribute("data-current-register",str(new_id))
                 browser.close()
         finally:server.shutdown();server.server_close()
     print("PASS mobile browser: desktop 0.6.13 submission, overview, both directors, approval badges, history, automatic email and PC refresh")
