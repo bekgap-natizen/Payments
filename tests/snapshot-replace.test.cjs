@@ -28,3 +28,19 @@ test('only returned server revisions allow replacement; local paid plans block',
  await ctx.assertSnapshotReplaceAllowed(day);state.plans[key].status='paid';
  await assert.rejects(ctx.assertSnapshotReplaceAllowed(day),/оплаченные/);
 });
+
+test('reimport same file still resets draft after confirmation; cancel and invalid file preserve old snapshot',async()=>{
+ for(const scenario of ['accept','cancel','invalid']){
+  const {ctx,state,storage,day,key}=setup();
+  const old={date:day,fingerprint:'same',name:'old'};
+  storage.snapshot=old;
+  Object.assign(ctx,{
+   C:{validDate:()=>true,parseXlsx:async()=>scenario==='invalid'?{organizations:[],errors:['bad report']}:{organizations:[{}],errors:[],audit:{orgs:1,suppliers:1,docs:1}}},
+   $:()=>null,dbAll:async()=>[old],appDialog:async()=>scenario!=='cancel',fmtDate:x=>x,refreshSnapshots:async()=>{},navigate:()=>{},toast:()=>{}
+  });
+  vm.runInContext("fingerprint=async()=> 'same'",ctx);
+  await ctx.importReport({name:'same.xlsx'},day);
+  if(scenario==='accept'){assert.notEqual(storage.snapshot,old);assert.equal(state.plans[key],undefined);}
+  else{assert.equal(storage.snapshot,old);assert.equal(state.plans[key].items.a,42);}
+ }
+});

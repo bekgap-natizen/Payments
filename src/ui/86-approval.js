@@ -3,6 +3,7 @@ function approvalHosted(){return typeof location!=='undefined'&&location.pathnam
 let approvalBusy=false;
 async function submitApproval(){
  if(approvalBusy)return;
+ if(typeof importBusy!=='undefined'&&importBusy)return toast('Дождитесь завершения загрузки среза');
  approvalBusy=true;const btn=$('submit-approval');if(btn)btn.disabled=true;
  try{
   if(!state.snapshot)throw Error('Сначала загрузите ведомость 1С');

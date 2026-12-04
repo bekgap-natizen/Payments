@@ -59,8 +59,9 @@ test('Excel selection is sufficient to begin import; manual processing button re
  const logic=read('src/ui/80-import-export.js');
  assert.match(logic,/if\(importBusy\)/);
  assert.match(logic,/input\.value=''/);
- assert.match(logic,/old&&old\.fingerprint===fp/);
- assert.match(logic,/old&&!await appConfirm/);
+ assert.match(logic,/if\(old\)\{/);
+ assert.match(logic,/await appDialog\('Заменить срез/);
+ assert.match(logic,/if\(old\)\{await assertSnapshotReplaceAllowed\(day\);await replaceSnapshot\(record\)/);
 });
 
 test('only the compact reconciliation badge is red; supplier card remains normal',()=>{
