@@ -64,8 +64,8 @@ def run():
                 expect(commercial.locator(".total-head .badge").first).to_have_text("На согласовании")
                 # A return and resubmission creates a NEW registry ID, not just a version bump.
                 director.get_by_role("button",name="Согласование").click()
-                director.wait_for_function("current?.id>0")
-                old_id=director.evaluate("current.id")
+                expect(director.locator("h1[data-current-register]")).to_be_visible()
+                old_id=int(director.locator("h1[data-current-register]").get_attribute("data-current-register"))
                 director.get_by_role("button",name="На доработку").click()
                 director.locator("#decision-note").fill("Test revision")
                 director.get_by_role("button",name="Вернуть на доработку").click()
@@ -83,11 +83,11 @@ def run():
                 # Simulate return to a suspended home-screen app, without a page reload.
                 commercial.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
                 expect(commercial.locator(".total-head .badge").first).to_have_text("На согласовании",timeout=12000)
-                commercial.wait_for_function("id=>current?.id===id",arg=new_id)
-                assert commercial.evaluate("current.payload.totalCents")==249900000
+                expect(commercial.locator("h1[data-current-register]")).to_have_attribute("data-current-register",str(new_id))
+                expect(commercial.locator("h1[data-current-register]")).to_have_attribute("data-current-total","249900000")
                 # A stale push deep link must resolve to the latest revision of that date.
                 director.goto(origin+"/?register="+str(old_id))
-                director.wait_for_function("id=>current?.id===id",arg=new_id)
+                expect(director.locator("h1[data-current-register]")).to_have_attribute("data-current-register",str(new_id))
                 expect(director.locator(".total-head .badge").first).to_have_text("На согласовании")
                 commercial.get_by_role("button",name="Утвердить реестр").click()
                 expect(commercial.locator(".total-head .badge").last).to_have_text("Утверждено")
@@ -98,7 +98,7 @@ def run():
                 expect(pc.get_by_role("button",name="Отправить по почте")).to_have_count(0)
                 commercial.get_by_role("button",name="Обзор").click()
                 expect(commercial.locator(".kpis .badge")).to_have_text("Утверждено")
-                director.get_by_role("button",name="Согласование").click()
+                expect(director.locator(".total-head .badge").first).to_have_text("Утверждено",timeout=12000)
                 expect(director.get_by_role("button",name="Утвердить реестр")).to_have_count(0)
                 expect(director.locator(".total-head .badge").first).to_have_text("Утверждено")
                 director.get_by_role("button",name="История").click()

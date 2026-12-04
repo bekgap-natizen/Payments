@@ -5,7 +5,7 @@ const rub=n=>new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',maxi
 const fmt=d=>d?d.slice(0,10).split('-').reverse().join('.'):'—';
 const labels={pending:'На согласовании',returned:'На доработке',approved:'Утверждено',sending:'Отправляется',sent:'Письмо отправлено',uncertain:'Проверить отправку',submitted:'На согласовании'};
 let me=null,mode='overview',current=null,busy=false,timer,query={from:'',to:'',org:'',supplier:''};
-let rendered='',refreshPending=false,notificationId=0,notificationDate='',refreshFailed=false;
+let rendered='',refreshPending=false,notificationId=0,notificationDate='',refreshFailed=false,refreshWait=null;
 const invite=new URLSearchParams(location.hash.slice(1)).get('pair')||'';if(invite)history.replaceState(null,'',location.pathname+location.search);
 const notice=message=>{ $('notice').textContent=message;clearTimeout(timer);timer=setTimeout(()=>$('notice').textContent='',7000); };
 async function api(path,body){
@@ -74,7 +74,7 @@ async function show(id,automatic=false){
  current=r;
  const status=approvedStatuses.includes(r.status)?'approved':r.status;
  const total=label=>'<div class="card kpi"><div class="line total-head"><span class="label">'+label+'</span>'+badge(status)+'</div><div class="total">'+rub(r.payload.totalCents)+'</div></div>';
- let html=renderTop()+'<h1>Платежи на дату</h1><small>'+fmt(r.date)+' · Версия '+r.revision+' · '+e(me.id)+'</small>'+total('Всего к оплате');
+ let html=renderTop()+'<h1 data-current-register="'+e(r.id)+'" data-current-total="'+e(r.payload.totalCents)+'">Платежи на дату</h1><small>'+fmt(r.date)+' · Версия '+r.revision+' · '+e(me.id)+'</small>'+total('Всего к оплате');
  for(const [org,rows] of groupsOf(r.payload.rows)){
    html+='<h2>'+e(org)+'</h2>';
    for(const row of rows)html+='<div class="supplier-row"><span>'+e(row.supplier)+'</span><b>'+rub(row.cents)+'</b></div>';
@@ -161,9 +161,18 @@ document.addEventListener('submit',async ev=>{
  catch(err){notice(err.message)}finally{busy=false;void drainRefresh()}
 });
 document.addEventListener('click',async ev=>{
- const b=ev.target.closest('button');if(!b||busy)return;const action=b.dataset.action;
+ const b=ev.target.closest('button');if(!b)return;const action=b.dataset.action;
  if(!action&&!b.dataset.register&&!b.dataset.mode&&b.id!=='logout')return;
- ev.preventDefault();busy=true;b.disabled=true;
+ ev.preventDefault();
+ if(refreshWait){
+  const before=current?.id,version=current?.version;
+  await refreshWait;
+  if(!b.isConnected||before!==current?.id||version!==current?.version){
+   notice('Данные обновились. Проверьте экран и повторите действие.');return;
+  }
+ }
+ if(busy||b.disabled)return;
+ busy=true;b.disabled=true;
  try{
  if(b.id==='logout'){
   try{const reg=await navigator.serviceWorker.getRegistration();const sub=await reg?.pushManager.getSubscription();if(sub){await api('/api/unsubscribe',{endpoint:sub.endpoint});await sub.unsubscribe();}}catch(_){}
@@ -191,6 +200,7 @@ async function drainRefresh(){
  const filter=$('filters');
  if(!notificationId&&mode==='history'&&!current&&filter?.contains(document.activeElement))return;
  busy=true;refreshPending=false;
+ let releaseRefresh;refreshWait=new Promise(resolve=>{releaseRefresh=resolve});
  const id=notificationId;notificationId=0;
  try{
   if(id)await openNotification(id);
@@ -201,7 +211,7 @@ async function drainRefresh(){
   if(me){refreshFailed=true;document.querySelectorAll('[data-action="approve"],[data-action="return"]').forEach(b=>b.disabled=true);notice('Не удалось обновить данные. Проверьте подключение и повторите обновление.');}
   // Preserve a clicked notification for the next polling attempt.
   if(id&&!notificationId)notificationId=id;
- }finally{busy=false;if(refreshPending)queueMicrotask(drainRefresh)}
+ }finally{busy=false;refreshWait=null;releaseRefresh();if(refreshPending)queueMicrotask(drainRefresh)}
 }
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')requestRefresh()});
 window.addEventListener('pageshow',()=>requestRefresh());
